@@ -47,3 +47,9 @@ python -m unittest discover -v
 ~~~
 
 Linux와 Wine의 Windows용 Python 환경에서 자동 검사와 합성 음성 파일 전사, 프로젝트 다시 열기, 네 형식 저장을 확인했습니다. Wine에서 실행한 Windows 테스트 빌드는 서명하지 않았습니다. 실제 Windows 마이크, 전역 단축키, 여러 앱의 입력 포커스, 원격 교정과 새 PC에서 모델 다운로드는 정식 배포 전에 별도로 검증해야 합니다. [정식 릴리즈 기준](./docs/beta-release-gate.md)을 참고하세요.
+
+### 빌드 환경 고지문
+
+빌드하면 `dist/notices`에 Python 설치본과 패키지에 들어 있는 고지문 및 `build-environment.json` 목록을 만듭니다. 별도의 빌드 가상환경을 사용하세요. Windows wheel에 파일이 없는 [CTranslate2 4.9.2](https://github.com/OpenNMT/CTranslate2/blob/v4.9.2/LICENSE)와 [tokenizers 0.23.3](https://github.com/huggingface/tokenizers/blob/v0.23.3/LICENSE)는 해당 버전 원문을 `tools/upstream`에 보관하고 해시를 확인합니다. 버전 변경 시 고지문도 다시 점검하세요.
+
+기존 빌드에서는 같은 빌드 가상환경으로 `python tools/release_notices.py dist/notices`를 먼저 실행합니다. 변경된 파일과 이름이 겹치면 이전 폴더를 보관하고 새 폴더에 수집하세요. 기존 릴리즈 폴더나 ZIP이 있으면 다음 패키지에 새 이름을 붙입니다. 실제 배포 전 모델, 네이티브 라이브러리와 포함된 도구의 권리 및 제공 조건을 별도로 확인하세요.

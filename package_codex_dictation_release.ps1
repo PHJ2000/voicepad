@@ -37,8 +37,19 @@ if (-not (Test-Path $autoHotkeyDir)) {
     throw "릴리즈 패키지를 만들려면 AutoHotkey 엔진이 필요합니다: $autoHotkeyDir"
 }
 
-if (Test-Path $packageRoot) {
-    Remove-Item -LiteralPath $packageRoot -Recurse -Force
+$notices = Join-Path $repoRoot "dist\notices"
+if (-not (Test-Path -LiteralPath (Join-Path $notices "build-environment.json") -PathType Leaf)) {
+    Write-Warning "이전 빌드입니다. 공개 배포 전에 빌드 환경에서 tools\release_notices.py dist\notices 를 실행하세요."
+}
+
+# 이전 폴더나 ZIP에 사용자가 보관해 둔 파일이 있으면 그대로 보존한다.
+if ((Test-Path -LiteralPath $packageRoot) -or (Test-Path -LiteralPath $packageZip)) {
+    $suffix = [Guid]::NewGuid().ToString("N").Substring(0, 10)
+    $packageName = "Voicepad-win64-" + $suffix
+    $packageRoot = Join-Path $releaseRoot $packageName
+    $packageAppDir = $packageRoot
+    $packageToolsDir = Join-Path $packageRoot "tools"
+    $packageZip = Join-Path $releaseRoot ($packageName + ".zip")
 }
 if (-not (Test-Path $releaseRoot)) {
     New-Item -ItemType Directory -Path $releaseRoot | Out-Null
@@ -67,12 +78,12 @@ foreach ($relativePath in @(
 
 Copy-Item -LiteralPath $autoHotkeyDir -Destination (Join-Path $packageToolsDir "AutoHotkey") -Recurse
 
-if (Test-Path $packageZip) {
-    Remove-Item -LiteralPath $packageZip -Force
+if (Test-Path -LiteralPath (Join-Path $notices "build-environment.json") -PathType Leaf) {
+    Copy-Item -LiteralPath $notices -Destination (Join-Path $packageAppDir "notices") -Recurse
 }
 
 if (-not $SkipZip) {
-    Compress-Archive -Path $packageRoot -DestinationPath $packageZip -Force
+    Compress-Archive -LiteralPath $packageRoot -DestinationPath $packageZip
 }
 
 Write-Host ""

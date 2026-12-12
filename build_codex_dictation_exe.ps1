@@ -165,4 +165,10 @@ if (-not (Test-Path $exePath)) {
 }
 
 Write-Host ""
+$noticeScript = Join-Path $scriptDir "tools\release_notices.py"
+$noticeFolder = Join-Path $distDir "notices"
+& $python $noticeScript $noticeFolder
+if ($LASTEXITCODE -ne 0) {
+    throw "빌드 고지문을 만들 수 없습니다. 기존 dist\notices에 다른 버전이 있는지 확인하세요."
+}
 Write-Host "빌드 완료: $exePath"
