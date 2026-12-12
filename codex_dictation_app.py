@@ -21,11 +21,13 @@ class App(AppRuntimeMixin, AppActionsMixin, AppUIMixin):
     def __init__(self, root: tk.Tk, launch_target: WinInfo | None = None, show_window: bool = False):
         self.root = root
         self.root.title(APP_TITLE)
-        self.root.geometry("980x780")
+        self.root.geometry(f"{min(980, root.winfo_screenwidth()-36)}x{min(730,root.winfo_screenheight()-86)}")
+        self.root.minsize(780, 630)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.launch_target = launch_target
         self.show_window = show_window
         self.s = load_settings()
+        self.show_window = show_window or self.s.review_only
         if not self.s.input_device:
             self.s.input_device = default_input_device_name()
         save_settings(self.s)
@@ -42,7 +44,7 @@ class App(AppRuntimeMixin, AppActionsMixin, AppUIMixin):
         self.quick_start_paths = tk.StringVar(value="")
         self.quick_start_trouble = tk.StringVar(value="")
         self.hotkey_feedback = tk.StringVar(value="핫키를 바꾼 뒤에는 이곳에서 현재 적용값과 충돌 경고를 먼저 확인하세요.")
-        self.model_status_brief = "모델 준비 중"
+        self.model_status_brief = "첫 전사 시 모델 준비"
         self.hotkey_status_brief = "단축키 등록 대기"
         self.last_doctor_report = ""
         self.posteditor = OllamaPostEditor(self.log, self._set_llm_status)
@@ -97,6 +99,9 @@ class App(AppRuntimeMixin, AppActionsMixin, AppUIMixin):
         self.vars["llm_profile"] = tk.StringVar(value=llm_profile_label(self.s.llm_profile))
         self.audio_profile_name = tk.StringVar(value=self.s.selected_audio_profile)
         self.bools = {key: tk.BooleanVar(value=getattr(self.s, key)) for key in [
+            "review_only",
+            "history_enabled",
+            "allow_remote_llm",
             "auto_enter",
             "trim_silence",
             "normalize_whitespace",

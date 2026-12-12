@@ -110,7 +110,12 @@ if (Test-Path $exePath) {
     Remove-Item -LiteralPath $exePath -Force -ErrorAction SilentlyContinue
 }
 
-& $python -m pip install -r $buildRequirements
+$pyver = & $python -c "import sys; print(sys.version_info[:2] == (3,12) and sys.maxsize > 2**32)"
+if ($pyver -eq "True") {
+    & $python -m pip install --only-binary=:all: --require-hashes -r (Join-Path $scriptDir "requirements-win312.lock")
+} else {
+    & $python -m pip install -r $buildRequirements
+}
 if ($LASTEXITCODE -ne 0) {
     throw "빌드 의존성 설치에 실패했습니다."
 }
@@ -126,6 +131,8 @@ if ($LASTEXITCODE -ne 0) {
     --specpath $workDir `
     --additional-hooks-dir $customHooksDir `
     --collect-data faster_whisper `
+    --collect-binaries ctranslate2 `
+    --collect-binaries onnxruntime `
     --hidden-import sounddevice `
     --hidden-import soundfile `
     --hidden-import keyboard `

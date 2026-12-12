@@ -1,0 +1,8 @@
+{
+  "schema": "voicepad.captions/1",
+  "cues": [
+    {"start_ms": 250, "end_ms": 2750, "text": "안녕하세요. 이번 주 회의를 시작할게요."},
+    {"start_ms": 3020, "end_ms": 6840, "text": "첫 번째 안건은 금요일 공개할 체험판입니다."},
+    {"start_ms": 6950, "end_ms": 9280, "text": "자막을 확인하고 의견을 남겨 주세요."}
+  ]
+}

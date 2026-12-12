@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import os
 import sys
 import zipfile
@@ -217,20 +218,21 @@ def diagnostic_bundle_readme(exported_at: str) -> str:
             "포함 파일:",
             "- doctor.txt: 현재 환경 점검 결과",
             "- settings.json: 민감값을 일부 마스킹한 설정 스냅샷",
-            "- recent-log.txt: 최근 로그 일부",
+            "- recent-log.txt: 최근 로그의 오류와 완료 횟수만 포함",
             "",
             "마스킹 기준:",
-            "- 사용자 홈 경로는 <USER_HOME> 으로 치환",
-            "- Voicepad 데이터 루트와 대표 파일 경로는 <DATA_ROOT> 기준으로 치환",
+            "- 입력 장치, 프로필 이름, 창 제목, 서버 주소, 본문과 파일 경로 제외",
+            "- .txt 및 .json 내용을 확인하고 필요한 경우에만 직접 공유하세요.",
             "- Initial Prompt 값은 실제 문장 대신 <configured> 로 치환",
         ]
     )
 
 
 def diagnostic_settings_snapshot(settings: Settings, *, exported_at: str) -> str:
-    payload = asdict(settings)
-    if (payload.get("initial_prompt") or "").strip():
-        payload["initial_prompt"] = "<configured>"
+    payload = {key: value for key, value in asdict(settings).items()
+               if type(value) in (int, float, bool)}
+    payload["initial_prompt"] = "<configured>" if settings.initial_prompt else ""
+    payload["profiles_count"] = len(settings.audio_profiles)
     return json.dumps(
         {
             "app_name": APP_NAME,
@@ -244,16 +246,33 @@ def diagnostic_settings_snapshot(settings: Settings, *, exported_at: str) -> str
     )
 
 
+def diagnostic_summary(report: str) -> str:
+    # Only known categories. Window titles, exception strings and device names
+    # are free text that redaction by regular expression cannot make safe.
+    lines = [f"{APP_NAME} {APP_VERSION}", f"Python {sys.version.split()[0]}"]
+    for line in report.splitlines():
+        if re.fullmatch(
+            r"(Always listen enabled|LLM correction enabled|Looks like terminal|"
+            r"Looks like Codex terminal|Looks like general input target|"
+            r"Accepts as target window|torch cuda available): (True|False)"
+            r"|Input devices: [0-9]{1,4}|(keyboard|faster-whisper|psutil): OK", line
+        ):
+            lines.append(line)
+        elif re.match(r"^(keyboard|faster-whisper|psutil|torch|Input devices): (missing|unavailable|failed)", line):
+            lines.append(line.partition(":")[0] + ": unavailable")
+    return "\n".join(lines)
+
+
 def read_recent_log(log_path: Path = LOG_PATH, *, max_lines: int = 200) -> str:
     try:
-        lines = log_path.read_text(encoding="utf-8").splitlines()
-    except FileNotFoundError:
-        return "로그 파일이 아직 없습니다."
-    except Exception as exc:
-        return f"로그를 읽지 못했습니다: {exc}"
-    if not lines:
-        return "로그 파일이 비어 있습니다."
-    return "\n".join(lines[-max_lines:])
+        with log_path.open("rb") as stream:
+            stream.seek(max(0, stream.seek(0, os.SEEK_END) - 128 * 1024))
+            lines = stream.read(128 * 1024).decode("utf-8", "replace").splitlines()[-max(1, max_lines):]
+    except OSError:
+        return "로그를 읽을 수 없습니다."
+    failed = sum(any(token in line.lower() for token in ("failed", "error", "실패")) for line in lines)
+    done = sum("Transcript ready" in line for line in lines)
+    return f"최근 로그 {len(lines)}줄 · 오류 표시 {failed}건 · 전사 완료 {done}건"
 
 
 def create_diagnostic_bundle(
@@ -271,12 +290,20 @@ def create_diagnostic_bundle(
     target_root.mkdir(parents=True, exist_ok=True)
     bundle_path = target_root / f"voicepad-diagnostics-{stamp}.zip"
 
-    doctor_text = mask_diagnostic_text(doctor_report or doctor(settings))
+    doctor_text = diagnostic_summary(doctor_report or doctor(settings))
     settings_text = diagnostic_settings_snapshot(settings, exported_at=exported_at)
     log_text = mask_diagnostic_text(read_recent_log(log_path, max_lines=max_log_lines))
     readme_text = diagnostic_bundle_readme(exported_at)
 
-    with zipfile.ZipFile(bundle_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+    for suffix in range(1, 1001):
+        try:
+            handle = zipfile.ZipFile(bundle_path, "x", compression=zipfile.ZIP_DEFLATED)
+            break
+        except FileExistsError:
+            bundle_path = target_root / f"voicepad-diagnostics-{stamp}-{suffix}.zip"
+    else:
+        raise FileExistsError("같은 시각의 진단 번들이 너무 많습니다.")
+    with handle as archive:
         archive.writestr("README.txt", readme_text)
         archive.writestr("doctor.txt", doctor_text)
         archive.writestr("settings.json", settings_text)

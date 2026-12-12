@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import os
+import sys
+from dataclasses import replace
 import queue
 import re
 import subprocess
@@ -37,8 +39,9 @@ from codex_dictation_settings import (
     normalize_output_mode_value,
     resolve_llm_model,
     save_settings,
+    setting_value,
 )
-from codex_dictation_targeting import APP_PID, fg_info, focus_best_terminal, focus_window, is_target_window, target_context_key
+from codex_dictation_targeting import APP_PID, fg_info, focus_window, is_target_window, target_context_key
 from codex_dictation_utils import append_history, normalize_text
 
 RELEASES_URL = "https://github.com/PHJ2000/voicepad/releases"
@@ -207,7 +210,7 @@ class AppRuntimeMixin:
             pipeline_parts.append(f"QUEUE {queue_depth}")
         pipeline_suffix = f" | {' | '.join(pipeline_parts)}" if pipeline_parts else ""
         self.status.set(
-            f"{activity} | {self.s.output_mode.upper()} | {language_label(self.s.language)}"
+            f"{activity} | {'검토 전용' if self.s.review_only else self.s.output_mode.upper()} | {language_label(self.s.language)}"
             f"{' | LLM ' + llm_profile_label(self.s.llm_profile) if self.s.llm_correction_enabled else ''}"
             f"{' + ENTER' if self.s.auto_enter else ''}"
             f"{' | ALWAYS-ON' if self.listen.on else ''}"
@@ -226,8 +229,7 @@ class AppRuntimeMixin:
     def bootstrap_after_launch(self):
         self.minimize_after_startup()
         self.restore_launch_target_after_startup()
-        self.refresh_status("Warming up")
-        self.warmup_model()
+        self.refresh_status()
         self.register_hotkeys()
         self.sync_listener()
         self.log("Ready")
@@ -259,44 +261,79 @@ class AppRuntimeMixin:
             if self.launch_target and self.launch_target.pid != APP_PID and focus_window(self.launch_target.hwnd):
                 self.log("Focused previous window after startup")
                 return
-            if focus_best_terminal():
-                self.log("Focused terminal after startup")
         except Exception as exc:
             self.log(f"Startup target focus skipped: {exc}")
 
+    def start_studio(self):
+        if self.listen.on or self.rec.on or self.transcribing or not self.jobs.empty():
+            messagebox.showinfo(APP_NAME, "녹음과 항상 듣기를 끄고 전사를 마친 뒤 파일을 여세요.")
+            return
+        cmd = [sys.executable]
+        if not getattr(sys, "frozen", False):
+            cmd.append(str(Path(__file__).with_name("codex_dictation.py")))
+        try:
+            subprocess.Popen([*cmd, "--studio"])
+        except OSError as exc:
+            messagebox.showerror(APP_NAME, f"파일 편집기를 열 수 없습니다.\n{exc}")
+
+    def save_privacy(self):
+        candidate = replace(self.s, review_only=self.bools["review_only"].get(),
+                            history_enabled=self.bools["history_enabled"].get())
+        if not candidate.review_only and self.s.review_only:
+            if not messagebox.askyesno(APP_NAME, "자동 입력과 음성 명령을 켤까요? 인식한 내용이 현재 입력 대상에 바로 전달되며 명령에 따라 전송될 수 있습니다.", default="no", parent=self.root):
+                self.bools["review_only"].set(True)
+                return
+        try:
+            save_settings(candidate)
+        except OSError:
+            self.bools["review_only"].set(self.s.review_only)
+            self.bools["history_enabled"].set(self.s.history_enabled)
+            messagebox.showerror(APP_NAME, "설정을 저장하지 못해 이전 상태로 되돌렸습니다.", parent=self.root)
+            return
+        self.s = self.listen.s = self.rec.s = candidate
+        self.refresh_status()
+
     def save_from_ui(self):
         previous_hotkeys = {item["field"]: item["value"] for item in hotkey_items(self.s)}
-        for key, var in self.vars.items():
-            current = getattr(self.s, key)
-            raw = var.get().strip()
-            if key == "language":
-                setattr(self.s, key, normalize_language_value(raw))
-                self.vars["language"].set(language_label(self.s.language))
-            elif key == "audio_preset":
-                setattr(self.s, key, normalize_audio_preset_value(raw))
-                self.vars["audio_preset"].set(audio_preset_label(self.s.audio_preset))
-            elif key == "llm_profile":
-                setattr(self.s, key, normalize_llm_profile_value(raw))
-                self.vars["llm_profile"].set(llm_profile_label(self.s.llm_profile))
-            elif key == "output_mode":
-                setattr(self.s, key, normalize_output_mode_value(raw))
-                self.vars["output_mode"].set(self.s.output_mode)
-            elif key.endswith("_hotkey"):
-                setattr(self.s, key, normalize_hotkey_value(raw, fallback=str(current)))
+        candidate = replace(self.s)
+        try:
+            normalizers = {
+                "language": normalize_language_value,
+                "audio_preset": normalize_audio_preset_value,
+                "llm_profile": normalize_llm_profile_value,
+                "output_mode": normalize_output_mode_value,
+            }
+            for key, var in self.vars.items():
+                raw = var.get().strip()
+                if key in normalizers:
+                    value = normalizers[key](raw)
+                elif key.endswith("_hotkey"):
+                    value = normalize_hotkey_value(raw, fallback=getattr(self.s, key))
+                else:
+                    value = setting_value(key, raw, strict=True)
+                setattr(candidate, key, value)
+            for key, var in self.bools.items():
+                setattr(candidate, key, bool(var.get()))
+            if not candidate.whisper_model:
+                raise ValueError("Whisper 모델을 입력하세요.")
+            if hotkey_conflicts(candidate):
+                raise ValueError("중복 단축키를 변경하세요. " + ", ".join(hotkey_conflicts(candidate)))
+            if self.rec.on and candidate.always_listen_enabled:
+                raise ValueError("수동 녹음을 마친 뒤 항상 듣기를 켜세요.")
+            if (self.rec.on or self.listen.on) and (candidate.sample_rate != self.s.sample_rate or candidate.input_device != self.s.input_device):
+                raise ValueError("녹음과 항상 듣기를 끈 상태에서 입력 장치와 표본 속도를 바꾸세요.")
+            save_settings(candidate)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror(APP_NAME, f"설정을 저장하지 못했습니다.\n{exc}", parent=self.root)
+            return False
+        self.s = candidate
+        self.vars["language"].set(language_label(self.s.language))
+        self.vars["audio_preset"].set(audio_preset_label(self.s.audio_preset))
+        self.vars["llm_profile"].set(llm_profile_label(self.s.llm_profile))
+        self.vars["output_mode"].set(self.s.output_mode)
+        for key in self.vars:
+            if key.endswith("_hotkey"):
                 self.vars[key].set(getattr(self.s, key))
-            elif isinstance(current, int):
-                setattr(self.s, key, int(raw or "0"))
-            elif isinstance(current, float):
-                setattr(self.s, key, float(raw or "0"))
-            else:
-                setattr(self.s, key, raw)
-        self.s.input_gain = max(float(self.s.input_gain), 0.0)
-        self.s.noise_gate_threshold = max(float(self.s.noise_gate_threshold), 0.0)
-        self.vars["input_gain"].set(str(self.s.input_gain))
-        self.vars["noise_gate_threshold"].set(str(self.s.noise_gate_threshold))
-        for key, var in self.bools.items():
-            setattr(self.s, key, bool(var.get()))
-        save_settings(self.s)
         self.rec.s = self.s
         self.listen.s = self.s
         self.root.attributes("-topmost", self.s.keep_window_on_top)
@@ -310,6 +347,8 @@ class AppRuntimeMixin:
         self.refresh_hotkey_overview(feedback=feedback)
         self.log(feedback)
         self.log("Settings saved")
+        self.sync_listener()
+        return True
 
     def apply_always_listen_tuning(self):
         suggestion = self.listen.tuning_snapshot()
@@ -358,7 +397,8 @@ class AppRuntimeMixin:
         self.log("Reset always-listen tuning stats")
 
     def register_hotkeys(self):
-        self.save_from_ui()
+        if not self.save_from_ui():
+            return
         try:
             import keyboard
         except Exception as exc:
@@ -371,11 +411,11 @@ class AppRuntimeMixin:
                 keyboard.unhook_all_hotkeys()
             except Exception as exc:
                 self.log(f"Hotkey cleanup skipped: {exc}")
-            keyboard.add_hotkey(self.s.always_listen_hotkey, self.toggle_always_listen, suppress=False, trigger_on_release=False)
-            keyboard.add_hotkey(self.s.record_hotkey, self.toggle_recording, suppress=False, trigger_on_release=False)
-            keyboard.add_hotkey(self.s.paste_last_hotkey, self.paste_last, suppress=False, trigger_on_release=False)
-            keyboard.add_hotkey(self.s.toggle_output_hotkey, self.cycle_output, suppress=False, trigger_on_release=False)
-            keyboard.add_hotkey(self.s.toggle_enter_hotkey, self.toggle_enter, suppress=False, trigger_on_release=False)
+            keyboard.add_hotkey(self.s.always_listen_hotkey, lambda: self.root.after(0, self.toggle_always_listen), suppress=False, trigger_on_release=False)
+            keyboard.add_hotkey(self.s.record_hotkey, lambda: self.root.after(0, self.toggle_recording), suppress=False, trigger_on_release=False)
+            keyboard.add_hotkey(self.s.paste_last_hotkey, lambda: self.root.after(0, self.paste_last), suppress=False, trigger_on_release=False)
+            keyboard.add_hotkey(self.s.toggle_output_hotkey, lambda: self.root.after(0, self.cycle_output), suppress=False, trigger_on_release=False)
+            keyboard.add_hotkey(self.s.toggle_enter_hotkey, lambda: self.root.after(0, self.toggle_enter), suppress=False, trigger_on_release=False)
             self.hotkey_status_brief = "단축키 등록됨"
             self.refresh_quick_start()
             self.log("Hotkeys registered")
@@ -435,7 +475,8 @@ class AppRuntimeMixin:
             self.stop_recording()
         else:
             try:
-                self.save_from_ui()
+                if not self.save_from_ui() or self.listen.on:
+                    return
                 self.rec.start()
                 self.beep("start")
                 self.refresh_status("Recording")
@@ -462,7 +503,7 @@ class AppRuntimeMixin:
             trimmed = trim_silence(audio, self.s.trim_threshold)
             if trimmed.size:
                 audio = trimmed
-        self.jobs.put((audio, source))
+        self.jobs.put((audio, source, replace(self.s)))
         queue_depth = self.jobs.qsize()
         if self.transcribing or queue_depth > 1:
             self.log(f"Queued {source} audio for background transcription ({queue_depth} waiting)")
@@ -470,24 +511,25 @@ class AppRuntimeMixin:
 
     def _transcription_loop(self):
         while True:
-            audio, source = self.jobs.get()
+            audio, source, capture = self.jobs.get()
             started = time.perf_counter()
             path = None
             try:
                 self.res_q.put(("started", {"source": source}))
                 with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as handle:
                     path = Path(handle.name)
-                sf.write(path, audio, self.s.sample_rate)
-                raw_text = self.backend.transcribe(path, self.s)
-                raw_text = normalize_text(raw_text) if self.s.normalize_whitespace else raw_text
+                sf.write(path, audio, capture.sample_rate)
+                raw_text = self.backend.transcribe(path, capture)
+                raw_text = normalize_text(raw_text) if capture.normalize_whitespace else raw_text
                 self.res_q.put(
                     (
                         "done",
                         {
                             "text": raw_text,
-                            "raw_text": raw_text,
+                            "review_only": capture.review_only,
+                            "history_enabled": capture.history_enabled,
                             "elapsed": time.perf_counter() - started,
-                            "audio_seconds": len(audio) / self.s.sample_rate,
+                            "audio_seconds": len(audio) / capture.sample_rate,
                             "source": source,
                         },
                     )
@@ -535,10 +577,12 @@ class AppRuntimeMixin:
         self.last_doctor_report = doctor(self.s)
         self.log_text.insert("end", "\n" + self.last_doctor_report + "\n")
         self.log_text.see("end")
+        self.tabs.select(self.activity)
 
     def copy_doctor_report(self):
         self.last_doctor_report = doctor(self.s)
-        self.copy_clip(self.last_doctor_report)
+        from codex_dictation_diagnostics import diagnostic_summary
+        self.copy_clip(diagnostic_summary(self.last_doctor_report))
         self.log("Doctor report copied to clipboard")
 
     def open_release_page(self):
@@ -612,25 +656,38 @@ class AppRuntimeMixin:
                         self.beep("error")
                         self.log(f"No speech detected from {payload['source']}")
                         continue
-                    if self.is_voice_command_text(payload["text"]):
+                    review = self.s.review_only or payload.get("review_only", False)
+                    if not review and self.is_voice_command_text(payload["text"]):
                         if self.handle_voice_command(payload["text"]):
                             self.beep("done")
                         else:
                             self.beep("error")
                         continue
-                    self._update_latest_transcript(payload["text"])
-                    append_history(
-                        self.last,
-                        {
-                            "elapsed_seconds": round(float(payload["elapsed"]), 3),
-                            "audio_seconds": round(float(payload["audio_seconds"]), 3),
-                            "output_mode": self.s.output_mode,
-                            "source": payload["source"],
-                            "raw_text": payload.get("raw_text", ""),
-                        },
-                    )
-                    self.refresh_history_browser()
-                    self.emit_text(self.last)
+                    if review and hasattr(self, "txt"):
+                        previous = self.txt.get("1.0", "end-1c").strip()
+                        self.last = (previous + "\n" + payload["text"]).strip()
+                        self.txt.delete("1.0", "end")
+                        self.txt.insert("1.0", self.last)
+                        self.txt.see("end")
+                    else:
+                        self._update_latest_transcript(payload["text"])
+                    if self.s.history_enabled and payload.get("history_enabled", True):
+                        try:
+                            append_history(
+                                payload["text"],
+                                {
+                                    "elapsed_seconds": round(float(payload["elapsed"]), 3),
+                                    "audio_seconds": round(float(payload["audio_seconds"]), 3),
+                                    "output_mode": "review" if review else self.s.output_mode,
+                                    "source": payload["source"],
+                                },
+                            )
+                            self.refresh_history_browser()
+                        except OSError:
+                            self.log("기록 저장 실패 · 데이터 폴더와 저장 공간을 확인하세요.")
+                    if not review:
+                        self.emit_text(self.last)
+                    self.model_status_brief = "전사 모델 준비됨"
                     self.beep("done")
                     self.log(f"Transcript ready from {payload['source']} in {float(payload['elapsed']):.2f}s for {float(payload['audio_seconds']):.2f}s audio")
                 elif kind == "error":

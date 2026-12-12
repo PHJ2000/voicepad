@@ -55,6 +55,9 @@ foreach ($relativePath in @(
     "codex_dictation.settings.example.json",
     "launch_codex_dictation.ahk",
     "run_voicepad.bat",
+    "run_voicepad_studio.bat",
+    "example-captions.json",
+    "STUDIO.md",
     "run_codex_dictation.bat",
     "run_codex_hotkeys.bat",
     "run_codex_terminal.bat"

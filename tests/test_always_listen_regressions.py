@@ -41,7 +41,7 @@ class _RuntimeHarness(AppRuntimeMixin):
         self.log_q = queue.Queue()
         self.res_q = queue.Queue()
         self.backend = _FakeBackend(outputs)
-        self.s = Settings(sample_rate=100, trim_silence=False)
+        self.s = Settings(sample_rate=100, trim_silence=False, review_only=False, history_enabled=True)
         self.logs: list[str] = []
         self.emitted: list[str] = []
         self.history: list[tuple[str, dict]] = []
