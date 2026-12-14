@@ -208,6 +208,7 @@ def transcribe(
     model: str = "small",
     language: str = "auto",
     offline: bool = False,
+    engine=None,
     stop: threading.Event | None = None,
     progress: Callable[[str, float], None] = lambda _status, _value: None,
 ) -> tuple[Cue, ...]:
@@ -221,7 +222,6 @@ def transcribe(
     from codex_dictation_settings import language_model_arg
 
     progress("오디오를 읽는 중", 0)
-    engine = None
     cues = []
     last = 0
     for start, samples, length in _audio_chunks(path, stop):
@@ -243,7 +243,7 @@ def transcribe(
         progress("음성을 받아쓰는 중", min(99, offset / length * 100) if length else 0)
         segments, _info = engine.transcribe(
             samples,
-            language=language_model_arg(language),
+            language="ja" if language == "ja" else language_model_arg(language),
             vad_filter=True,
             beam_size=3,
             condition_on_previous_text=False,

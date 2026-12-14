@@ -1,0 +1,5 @@
+# Runtime used by the Ubuntu speech worker. Desktop bindings come from Ubuntu.
+faster-whisper==1.2.1
+ctranslate2==4.9.3
+numpy==2.5.5
+av==19.1.0

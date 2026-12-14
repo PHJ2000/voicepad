@@ -112,6 +112,15 @@ def main(argv=None):
 
         _notice(doctor(load_settings()))
         return 0
+    if sys.platform.startswith("linux") and not args.studio:
+        launcher = Path(__file__).resolve().with_name("voicepad")
+        if launcher.is_file() and (args.show_window or not (args.model or args.language or args.offline)):
+            import subprocess
+
+            env = os.environ.copy()
+            if not env.get("VOICEPAD_PYTHON") and sys.prefix != sys.base_prefix:
+                env["VOICEPAD_PYTHON"] = sys.executable
+            return subprocess.call(["/bin/sh", str(launcher)], env=env)
     if args.studio or (os.name != "nt" and not args.show_window):
         from voicepad_studio import open_studio
 

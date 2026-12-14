@@ -1,5 +1,7 @@
 # Voicepad 0.2 베타 사용 안내
 
+Ubuntu에서 마이크를 사용하거나 GPU로 파일을 인식하려면 [Ubuntu 앱](UBUNTU.md)을 엽니다. `voicepad --studio`로 여는 자막 편집기는 아래의 CPU 방식으로 파일을 인식합니다.
+
 ## 녹음이나 영상으로 자막 만들기
 
 Windows에서는 압축을 푼 다음 `run_voicepad_studio.bat`를 실행하세요. 소스에서는 Python 3.12와 Tk, `requirements-dictation.txt`의 패키지를 설치한 다음 `python codex_dictation.py --studio`로 엽니다. Linux에서 Tk가 없다면 배포판의 Python Tk 패키지도 필요합니다. 파일 전사에는 마이크와 전역 단축키가 필요 없습니다. 실시간 모드가 이미 실행 중이면 별도로 닫아야 그 모드의 단축키도 중지됩니다.

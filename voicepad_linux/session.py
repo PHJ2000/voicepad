@@ -1,0 +1,168 @@
+"""Order capture, preview and recognition events on the GUI thread."""
+
+from __future__ import annotations
+
+import time
+from dataclasses import replace
+from pathlib import Path
+
+from .capture import Recorder
+from .client import Client, Request
+from .core import RATE, Preferences, installed_models
+
+
+class Session:
+    def __init__(self, prefs: Preferences, dispatch, notify):
+        self.prefs = prefs
+        self.dispatch = dispatch
+        self.notify = notify
+        self.state = "idle"
+        self.token = 0
+        self.recorder = None
+        self.client = Client(lambda *a: dispatch(self._result, *a))
+        self.pieces = []
+        self.remote = False
+        self.captured = 0
+        self.ended = 0.0
+        self.reason = ""
+        self.closed = False
+
+    def _state(self, new):
+        self.state = new
+        self.notify("state", new)
+
+    def warm(self):
+        if self.state == "idle" and self.prefs.profile in installed_models():
+            self.token += 1
+            self.client.submit(Request(self.token, self.prefs, "warm"))
+
+    def _begin(self, remote):
+        if self.state != "idle" or self.closed:
+            return False
+        if self.prefs.profile not in installed_models():
+            self.notify(
+                "error",
+                "설치된 모델이 없어요. 우분투 설치 프로그램에서 모델을 준비하세요.",
+            )
+            return False
+        self.remote = remote
+        self.token += 1
+        self.pieces.clear()
+        self.captured = 0
+        self.reason = ""
+        self.active = replace(self.prefs)
+        return True
+
+    def toggle(self, remote=False, selected=""):
+        if self.state in ("starting", "recording"):
+            self.ended = time.monotonic()
+            self._state("finishing")
+            self.recorder.finish()
+        elif self._begin(remote):
+            token = self.token
+            self._state("starting")
+            self.client.submit(Request(token, self.active, "warm"))
+            self.recorder = Recorder(
+                selected or self.active.source,
+                self.active.live,
+                lambda *args: self.dispatch(self._capture, token, *args),
+            )
+
+    def file(self, path: Path):
+        if self._begin(False):
+            self._state("file")
+            self.client.submit(Request(self.token, self.active, "file", path=str(path)))
+
+    def cancel(self):
+        self.client.cancel(self.token)
+        self.token += 1
+        if self.recorder:
+            self.recorder.finish(cancel=True)
+            self.recorder = None
+        self.pieces.clear()
+        if self.state != "idle":
+            self._state("idle")
+        self.remote = False
+
+    def close(self):
+        self.closed = True
+        self.cancel()
+        self.client.close()
+
+    def _capture(self, token, kind, *args):
+        if self.closed or token != self.token:
+            return
+        if kind == "started" and self.state == "starting":
+            self._state("recording")
+        elif kind == "level" and self.state == "recording":
+            self.notify(kind, *args)
+        elif kind == "input_error":
+            self.cancel()
+            self.notify("error", args[0])
+        elif kind == "audio":
+            clip = args[0]
+            if not clip.draft or self.state == "recording":
+                self.client.submit(Request(token, self.active, "pcm", clip=clip))
+        elif kind == "finished":
+            self.reason, self.captured, self.peak = args
+            if self.state != "finishing":
+                self.ended = time.monotonic()
+                self._state("finishing")
+            self.recorder = None
+            self.client.submit(Request(token, self.active, "barrier"))
+
+    def _result(self, job, event, data):
+        if self.closed:
+            return
+        if event == "idle":
+            self.notify("engine", "idle", {})
+            return
+        if job.token != self.token:
+            return
+        if event in ("preparing", "ready"):
+            self.notify("engine", event, data)
+        elif event == "progress":
+            self.notify("progress", data)
+        elif event == "error":
+            if job.draft:
+                return
+            if job.op == "warm":
+                self.notify("engine", "failed", {})
+            self.cancel()
+            self.notify("error", data["text"])
+        elif event == "complete" and job.op == "file":
+            self._state("idle")
+            self.notify("file", data["cues"], Path(job.path), data["latency"])
+        elif event == "complete":
+            if not job.draft and data["text"]:
+                self.pieces.append(data["text"])
+            if self.state == "recording":
+                text = " ".join(self.pieces + ([data["text"]] if job.draft else []))
+                self.notify("draft", text)
+        elif event == "barrier":
+            elapsed = time.monotonic() - self.ended
+            text = " ".join(self.pieces).strip()
+            self.pieces.clear()
+            self._state("idle")
+            if not text:
+                if self.captured < RATE // 4:
+                    msg = (
+                        "녹음이 너무 짧아요. F8로 시작하고 다 말한 뒤 다시 눌러 주세요."
+                    )
+                elif self.reason == "disconnected":
+                    msg = "마이크 연결이 끊겼어요. 장치를 확인하세요."
+                elif self.peak < 0.002:
+                    msg = "입력음이 작아요. 마이크와 음소거 상태를 확인하세요."
+                else:
+                    msg = "말소리를 찾지 못했어요. 입력 장치와 언어를 확인하세요."
+                self.notify("error", msg)
+            else:
+                self.notify(
+                    "text",
+                    text,
+                    self.captured / RATE,
+                    elapsed,
+                    self.reason,
+                    self.active.auto_copy and self.reason == "stop",
+                )
+            self.remote = False
