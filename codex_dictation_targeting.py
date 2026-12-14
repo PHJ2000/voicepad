@@ -46,9 +46,37 @@ class FocusInfo:
     caret_visible: bool
 
 
+@dataclass(frozen=True)
+class RecordingTarget:
+    """Ephemeral delivery policy. No title, transcript or settings file path."""
+
+    context: tuple | None
+    generation: int
+    output: tuple
+    review: bool
+    history: bool
+
+    def allows(self, current: RecordingTarget) -> bool:
+        return bool(
+            self.context and self.context == current.context
+            and self.generation == current.generation
+            and not self.review and not current.review
+            and self.output == current.output
+        )
+
+
 def _configure_clipboard_api():
     user32 = ctypes.windll.user32
     kernel32 = ctypes.windll.kernel32
+    user32.GetClipboardSequenceNumber.argtypes = []
+    user32.GetClipboardSequenceNumber.restype = wintypes.DWORD
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.SetForegroundWindow.argtypes = [wintypes.HWND]
     user32.OpenClipboard.argtypes = [wintypes.HWND]
     user32.OpenClipboard.restype = wintypes.BOOL
     user32.CloseClipboard.argtypes = []
@@ -73,9 +101,9 @@ if os.name == "nt":
     _configure_clipboard_api()
 
 
-def _open_clipboard_with_retry(user32) -> bool:
+def _open_clipboard_with_retry(user32, owner=None) -> bool:
     for _ in range(CLIPBOARD_OPEN_RETRIES):
-        if user32.OpenClipboard(None):
+        if user32.OpenClipboard(owner):
             return True
         time.sleep(CLIPBOARD_OPEN_DELAY)
     return False
@@ -104,11 +132,48 @@ def get_clipboard_text() -> str:
         user32.CloseClipboard()
 
 
-def set_clipboard_text(text: str) -> bool:
+def clipboard_snapshot() -> tuple[int, str] | None:
+    """Only borrow a plain-text or empty clipboard. Never flatten rich data."""
+    if os.name != "nt":
+        return None
     user32 = ctypes.windll.user32
     kernel32 = ctypes.windll.kernel32
-    data = (text or "") + "\0"
-    buf_size = len(data) * ctypes.sizeof(ctypes.c_wchar)
+    if not _open_clipboard_with_retry(user32):
+        return None
+    try:
+        revision = clipboard_revision()
+        formats = set()
+        fmt = user32.EnumClipboardFormats(0)
+        while fmt:
+            if fmt not in {1, 7, CF_UNICODETEXT, 16} or fmt in formats:
+                return None
+            formats.add(fmt)
+            fmt = user32.EnumClipboardFormats(fmt)
+        if not formats:
+            return (revision, "") if not user32.CountClipboardFormats() else None
+        handle = user32.GetClipboardData(CF_UNICODETEXT)
+        locked = kernel32.GlobalLock(handle) if handle else None
+        if not locked:
+            return None
+        try:
+            return revision, ctypes.wstring_at(locked)
+        finally:
+            kernel32.GlobalUnlock(handle)
+    finally:
+        user32.CloseClipboard()
+
+
+def clipboard_revision() -> int:
+    return int(ctypes.windll.user32.GetClipboardSequenceNumber()) if os.name == "nt" else 0
+
+
+def set_clipboard_text(text: str, *, expected_revision: int | None = None, owner=None) -> bool:
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+    if "\0" in text:
+        return False
+    data = (text + "\0").encode("utf-16-le")
+    buf_size = len(data)
     handle = kernel32.GlobalAlloc(GMEM_MOVEABLE, buf_size)
     if not handle:
         return False
@@ -117,13 +182,16 @@ def set_clipboard_text(text: str) -> bool:
         locked = kernel32.GlobalLock(handle)
         if not locked:
             return False
-        ctypes.memmove(locked, ctypes.create_unicode_buffer(data), buf_size)
+        ctypes.memmove(locked, data, buf_size)
         kernel32.GlobalUnlock(handle)
         locked = None
-        if not _open_clipboard_with_retry(user32):
+        if not _open_clipboard_with_retry(user32, owner):
             return False
         try:
-            user32.EmptyClipboard()
+            if expected_revision is not None and clipboard_revision() != expected_revision:
+                return False
+            if not user32.EmptyClipboard():
+                return False
             if not user32.SetClipboardData(CF_UNICODETEXT, handle):
                 return False
             handle = None

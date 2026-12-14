@@ -10,6 +10,9 @@ from codex_dictation_targeting import (
     WINDOWS_SEARCH_PROCS,
     WinInfo,
     classify_output_target,
+    clipboard_revision,
+    clipboard_snapshot,
+    is_target_window,
     fg_info,
     get_clipboard_text,
     has_precise_text_focus,
@@ -78,11 +81,11 @@ class AppOutputMixin:
         self.log("Voice command executed: clear focused input")
         return True
 
-    def _update_latest_transcript(self, text):
+    def _update_latest_transcript(self, text, *, copy=True):
         self.last = text
         self.txt.delete("1.0", tk.END)
         self.txt.insert("1.0", text)
-        if not self.s.review_only:
+        if copy and not self.s.review_only:
             self.copy_clip(text)
 
     def _copy_hotkeys(self) -> tuple[str, ...]:
@@ -159,24 +162,42 @@ class AppOutputMixin:
         if not sent_enter:
             self._schedule_ai_prefetch_for_pending()
 
-    def _paste_text_via_clipboard(self, text: str) -> bool:
-        if not text:
+    def _target_matches(self, expected):
+        info = fg_info()
+        return bool(expected and is_target_window(info) and target_context_key(info) == expected)
+
+    def _paste_text_via_clipboard(self, text: str, *, expected_context=None) -> bool:
+        expected = expected_context or self._current_target_context()
+        if not text or not self._target_matches(expected):
             return False
         try:
             keyboard = self._keyboard()
-        except Exception as exc:
-            self.log(f"Output hotkeys unavailable: {exc}")
-            return False
-        original = get_clipboard_text()
-        try:
-            if not set_clipboard_text(text):
+            original = clipboard_snapshot()
+            if original is None or not self._target_matches(expected):
+                self.log("클립보드를 보존할 수 없거나 대상이 바뀌어 붙여넣기를 중단했습니다.")
                 return False
-            time.sleep(0.05)
-            keyboard.press_and_release(self._paste_hotkey())
-            return True
-        finally:
-            time.sleep(0.03)
-            set_clipboard_text(original)
+            owner = self.root.winfo_id()
+            if not set_clipboard_text(text, expected_revision=original[0], owner=owner):
+                return False
+            temporary = clipboard_snapshot()
+            if temporary is None or temporary[1] != text:
+                return False
+            try:
+                time.sleep(0.05)
+                if not self._target_matches(expected) or clipboard_revision() != temporary[0]:
+                    return False
+                keyboard.press_and_release(self._paste_hotkey())
+                return True
+            finally:
+                time.sleep(0.03)
+                # Compare under OpenClipboard too. Another application's copy
+                # must win even in the gap between this check and restoration.
+                if clipboard_revision() == temporary[0]:
+                    if not set_clipboard_text(original[1], expected_revision=temporary[0], owner=owner):
+                        self.log("클립보드 복원을 확인하지 못했습니다. 현재 내용을 확인하세요.")
+        except Exception:
+            self.log("붙여넣기 실패 · 대상과 클립보드를 확인하세요.")
+            return False
 
     def _paste_payload(self, text: str) -> bool:
         if not text:
@@ -373,50 +394,42 @@ class AppOutputMixin:
         self.log(f"{trace_prefix}Voice command failed: {reason}")
         return restored
 
-    def emit_text(self, text, remember=True, press_enter: bool | None = None, append_space=True, force_paste: bool = False):
+    def emit_text(self, text, remember=True, press_enter: bool | None = None, append_space=True,
+                  force_paste: bool = False, *, expected_context=None):
         state = self.output_state
-        try:
-            import keyboard
-        except Exception as exc:
-            self.log(f"Output hotkeys unavailable: {exc}")
-            return False
         state.output_grace_until = max(state.output_grace_until, time.monotonic() + 1.0)
         sent_enter = self.s.auto_enter if press_enter is None else press_enter
         info = fg_info()
-        current_context = self._current_target_context(info)
+        current_context = expected_context or self._current_target_context(info)
         allow_space = append_space and has_precise_text_focus(info)
         payload = f"{text} " if text and allow_space and not sent_enter else text
         resolved_mode, resolved_reason = self._resolve_output_mode(info, force_paste=force_paste)
-        if resolved_mode == "clipboard":
-            self.log("Copied transcript to clipboard")
-            return True
-        if resolved_mode == "type" and not self._should_safe_paste(info):
-            try:
-                keyboard.write(payload, delay=0)
-            except Exception as exc:
-                self.log(f"Output typing failed: {exc}")
-                return False
-        else:
-            original = get_clipboard_text()
-            try:
-                if not set_clipboard_text(payload):
-                    self.log("Output paste failed: clipboard set failed")
+        try:
+            if resolved_mode == "clipboard":
+                if expected_context is not None and not self._target_matches(expected_context):
                     return False
-                time.sleep(0.05)
-                keyboard.press_and_release(self._paste_hotkey())
-            except Exception as exc:
-                self.log(f"Output paste failed: {exc}")
+                self.copy_clip(text)
+                self.log("Copied transcript to clipboard")
+                return True
+            if not self._target_matches(current_context):
                 return False
-            finally:
+            if resolved_mode == "type" and not self._should_safe_paste(info):
+                keyboard = self._keyboard()
+                if not self._target_matches(current_context):
+                    return False
+                keyboard.write(payload, delay=0)
+            elif not self._paste_text_via_clipboard(payload, expected_context=current_context):
+                return False
+            if sent_enter:
                 time.sleep(0.03)
-                set_clipboard_text(original)
-        if sent_enter:
-            try:
-                time.sleep(0.03)
+                keyboard = self._keyboard()
+                if not self._target_matches(current_context):
+                    self.log("입력 대상이 바뀌어 Enter를 보내지 않았습니다.")
+                    return False
                 keyboard.press_and_release("enter")
-            except Exception as exc:
-                self.log(f"Output enter failed: {exc}")
-                return False
+        except Exception:
+            self.log("입력을 확인하지 못했습니다. 다시 보내기 전에 대상을 확인하세요.")
+            return False
         state.output_grace_until = max(state.output_grace_until, time.monotonic() + 0.75)
         if remember:
             self._remember_output_payload(payload, sent_enter=sent_enter, target_context=current_context)

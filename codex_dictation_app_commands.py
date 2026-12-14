@@ -336,8 +336,8 @@ class AppCommandActionsMixin:
         if not self.last:
             self.log("No transcript to paste yet")
             return
-        self.copy_clip(self.last)
-        self.emit_text(self.last)
+        if not self.emit_text(self.last):
+            self.log("다시 입력할 대상과 클립보드 상태를 확인하세요.")
 
     def copy_last(self):
         self.last = self._editor_text()

@@ -132,6 +132,17 @@ class AppUIMixin:
             foreground=MUTED,
         ).grid(row=6, column=0, sticky="w", pady=(6, 0))
 
+        self.delivery_notice = ttk.Frame(frame)
+        self.delivery_notice.grid(row=7, column=0, sticky="ew", pady=(8, 0))
+        ttk.Label(
+            self.delivery_notice,
+            text="자동 입력 보류 중 · 대상과 본문을 확인하세요. 일부가 이미 입력됐을 수 있습니다.",
+            wraplength=470,
+        ).pack(side="left", fill="x", expand=True)
+        ttk.Button(self.delivery_notice, text="다음 녹음부터 재개",
+                   command=self.resume_delivery).pack(side="right")
+        self.delivery_notice.grid_remove()
+
     def reset_text(self):
         self.txt.delete("1.0", "end")
         self.last = ""

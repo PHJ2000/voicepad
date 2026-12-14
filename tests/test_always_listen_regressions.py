@@ -14,6 +14,7 @@ PROJECT_DIR = Path(__file__).resolve().parents[1]
 if str(PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(PROJECT_DIR))
 
+from codex_dictation_targeting import RecordingTarget
 from codex_dictation_audio import AlwaysListen  # noqa: E402
 from codex_dictation_app_runtime import AppRuntimeMixin  # noqa: E402
 from codex_dictation_settings import Settings  # noqa: E402
@@ -68,10 +69,13 @@ class _RuntimeHarness(AppRuntimeMixin):
         _ = text
         return False
 
-    def _update_latest_transcript(self, text):
+    def capture_target(self):
+        return RecordingTarget((123, 42), 0, ("type", False, "ctrl+v"), False, True)
+
+    def _update_latest_transcript(self, text, **kwargs):
         self.last = text
 
-    def emit_text(self, text):
+    def emit_text(self, text, **kwargs):
         self.emitted.append(text)
         return True
 
@@ -187,10 +191,10 @@ class AlwaysListenRegressionTests(unittest.TestCase):
         deadline = time.time() + 5.0
         try:
             runtime.res_q.put(
-                ("captured", {"audio": np.full(40, 0.12, dtype=np.float32), "source": "always_listen"})
+                ("captured", {"audio": np.full(40, 0.12, dtype=np.float32), "source": "always_listen", "target": runtime.capture_target()})
             )
             runtime.res_q.put(
-                ("captured", {"audio": np.full(30, 0.11, dtype=np.float32), "source": "always_listen"})
+                ("captured", {"audio": np.full(30, 0.11, dtype=np.float32), "source": "always_listen", "target": runtime.capture_target()})
             )
 
             while len(runtime.emitted) < 2 and time.time() < deadline:
@@ -216,13 +220,13 @@ class AlwaysListenRegressionTests(unittest.TestCase):
         deadline = time.time() + 5.0
         try:
             runtime.res_q.put(
-                ("captured", {"audio": np.full(42, 0.12, dtype=np.float32), "source": "always_listen"})
+                ("captured", {"audio": np.full(42, 0.12, dtype=np.float32), "source": "always_listen", "target": runtime.capture_target()})
             )
             runtime.res_q.put(
-                ("captured", {"audio": np.full(33, 0.11, dtype=np.float32), "source": "always_listen"})
+                ("captured", {"audio": np.full(33, 0.11, dtype=np.float32), "source": "always_listen", "target": runtime.capture_target()})
             )
             runtime.res_q.put(
-                ("captured", {"audio": np.full(27, 0.10, dtype=np.float32), "source": "always_listen"})
+                ("captured", {"audio": np.full(27, 0.10, dtype=np.float32), "source": "always_listen", "target": runtime.capture_target()})
             )
 
             while len(runtime.emitted) < 3 and time.time() < deadline:

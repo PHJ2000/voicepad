@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from codex_dictation_settings import Settings
+from codex_dictation_targeting import RecordingTarget
 
 
 def _sounddevice():
@@ -243,6 +244,7 @@ class AlwaysListen:
         self.log = log
         self.on_audio = on_audio
         self.target_active = target_active
+        self.segment_target = None
         self.stream = None
         self.on = False
         self.lock = threading.Lock()
@@ -290,6 +292,7 @@ class AlwaysListen:
 
     def reset(self):
         with self.lock:
+            self.segment_target = None
             self.pre.clear()
             self.pre_n = 0
             self.chunks = []
@@ -379,7 +382,10 @@ class AlwaysListen:
         self.trailing_silence.clear()
         self.trailing_silence_n = 0
         self.last_voice = 0.0
-        self.on_audio(audio, "always_listen")
+        if isinstance(self.segment_target, RecordingTarget):
+            self.on_audio(audio, "always_listen", self.segment_target)
+        else:
+            self.on_audio(audio, "always_listen")
 
     def _split_silence_seconds(self) -> float:
         # Keep separation responsive enough for queued async use while still
@@ -394,7 +400,8 @@ class AlwaysListen:
             self.log(f"Always-listen audio status: {status}")
         mono = apply_input_gain(indata[:, 0].copy(), self.s.input_gain)
         mono = apply_noise_gate(mono, self.s.noise_gate_threshold)
-        if not self.target_active():
+        destination = self.target_active()
+        if not destination:
             self.reset()
             return
         rms = rms_level(mono)
@@ -409,6 +416,12 @@ class AlwaysListen:
             self.last_voice_detected = voice
             self.last_updated = now
             self.tuning_stats.observed_blocks += 1
+            if not self.chunks and destination != self.segment_target:
+                # Never attach the previous window's pre-roll to the next phrase.
+                self.pre.clear()
+                self.pre_n = 0
+                self.voice_hits = 0
+                self.segment_target = destination
             if not self.chunks:
                 self._push_pre(mono)
                 if voice:
@@ -446,8 +459,10 @@ class AlwaysListen:
                             f"(active={active_duration:.2f}s)"
                         )
                         self._finalize(drop_trailing=len(carry_chunks))
-                        self.chunks = carry_chunks
-                        self.n = carry_n
+                        same_target = self.segment_target == destination
+                        self.segment_target = destination
+                        self.chunks = carry_chunks if same_target else []
+                        self.n = carry_n if same_target else 0
                     self.trailing_silence.clear()
                     self.trailing_silence_n = 0
                     self.chunks.append(mono)

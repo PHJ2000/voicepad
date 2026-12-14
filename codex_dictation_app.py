@@ -49,7 +49,10 @@ class App(AppRuntimeMixin, AppActionsMixin, AppUIMixin):
         self.last_doctor_report = ""
         self.posteditor = OllamaPostEditor(self.log, self._set_llm_status)
         self.rec = Recorder(self.s, self.log)
-        self.listen = AlwaysListen(self.s, self.log, self.enqueue_audio, self.target_active)
+        self.target_generation = 0
+        self.delivery_paused = False
+        self.recording_target = None
+        self.listen = AlwaysListen(self.s, self.log, self.enqueue_audio, self.listening_target)
         self.transcribing = False
         self.active_transcription_source = ""
         self.last = ""

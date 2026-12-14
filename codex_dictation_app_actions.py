@@ -14,7 +14,7 @@ from codex_dictation_settings import (
     save_settings,
     snapshot_audio_profile,
 )
-from codex_dictation_targeting import APP_PID, fg_info, focus_window
+from codex_dictation_targeting import APP_PID, fg_info, focus_window, is_target_window, target_context_key
 from codex_dictation_utils import filter_history_entries, format_history_entry, read_history_entries, remove_history
 
 
@@ -161,10 +161,10 @@ class AppActionsMixin(AppCommandActionsMixin, AppOutputMixin, AppStatusMixin):
         self.log("History browser: selected entry copied")
         return True
 
-    def _focus_history_output_target(self) -> bool:
+    def _focus_history_output_target(self):
         current = fg_info()
         if current and current.pid != APP_PID:
-            return True
+            return target_context_key(current) if is_target_window(current) else None
         target = getattr(self, "last_target_window", None) or getattr(self, "launch_target", None)
         if not target or target.pid == APP_PID:
             self.log("History browser: no previous target window to restore")
@@ -173,7 +173,11 @@ class AppActionsMixin(AppCommandActionsMixin, AppOutputMixin, AppStatusMixin):
             self.log("History browser: failed to focus previous target window")
             return False
         time.sleep(0.08)
-        return True
+        actual = fg_info()
+        if not actual or (actual.hwnd, actual.pid) != (target.hwnd, target.pid) or not is_target_window(actual):
+            self.log("이전 창으로 이동했는지 확인할 수 없어 입력을 중단했습니다.")
+            return None
+        return target_context_key(actual)
 
     def paste_selected_history(self) -> bool:
         entry = self._selected_history_entry()
@@ -181,10 +185,11 @@ class AppActionsMixin(AppCommandActionsMixin, AppOutputMixin, AppStatusMixin):
             self.log("History browser: no entry selected")
             return False
         text = str(entry.get("text", ""))
-        self._update_latest_transcript(text)
-        if not self._focus_history_output_target():
+        self._update_latest_transcript(text, copy=False)
+        target = self._focus_history_output_target()
+        if not target:
             return False
-        if not self.emit_text(text):
+        if not self.emit_text(text, expected_context=target):
             self.log("History browser: failed to paste selected entry")
             return False
         self.log("History browser: selected entry pasted")

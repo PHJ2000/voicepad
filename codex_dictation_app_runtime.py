@@ -41,7 +41,7 @@ from codex_dictation_settings import (
     save_settings,
     setting_value,
 )
-from codex_dictation_targeting import APP_PID, fg_info, focus_window, is_target_window, target_context_key
+from codex_dictation_targeting import APP_PID, RecordingTarget, fg_info, focus_window, is_target_window, target_context_key
 from codex_dictation_utils import append_history, normalize_text
 
 RELEASES_URL = "https://github.com/PHJ2000/voicepad/releases"
@@ -209,8 +209,9 @@ class AppRuntimeMixin:
         if queue_depth > 0:
             pipeline_parts.append(f"QUEUE {queue_depth}")
         pipeline_suffix = f" | {' | '.join(pipeline_parts)}" if pipeline_parts else ""
+        mode = "자동 입력 보류" if self.delivery_paused else ("검토 전용" if self.s.review_only else self.s.output_mode.upper())
         self.status.set(
-            f"{activity} | {'검토 전용' if self.s.review_only else self.s.output_mode.upper()} | {language_label(self.s.language)}"
+            f"{activity} | {mode} | {language_label(self.s.language)}"
             f"{' | LLM ' + llm_profile_label(self.s.llm_profile) if self.s.llm_correction_enabled else ''}"
             f"{' + ENTER' if self.s.auto_enter else ''}"
             f"{' | ALWAYS-ON' if self.listen.on else ''}"
@@ -406,23 +407,48 @@ class AppRuntimeMixin:
             self.refresh_quick_start()
             self.log(f"Hotkeys unavailable: {exc}")
             return
+        self._bind_hotkeys(keyboard)
+        self.refresh_quick_start()
+
+    def _bind_hotkeys(self, keyboard):
+        token = object()
+        pending = []
+        previous = getattr(self, "_hotkey_handles", [])
+
+        def cleanup(handles):
+            for handle in reversed(handles):
+                try:
+                    keyboard.remove_hotkey(handle)
+                except Exception:
+                    self.log("이전 단축키 해제 확인 실패 · 이전 동작은 비활성화됩니다.")
+
+        def dispatch(callback):
+            def trigger():
+                if getattr(self, "_hotkey_token", None) is token:
+                    self.root.after(0, lambda: callback() if self._hotkey_token is token else None)
+            return trigger
+
         try:
-            try:
-                keyboard.unhook_all_hotkeys()
-            except Exception as exc:
-                self.log(f"Hotkey cleanup skipped: {exc}")
-            keyboard.add_hotkey(self.s.always_listen_hotkey, lambda: self.root.after(0, self.toggle_always_listen), suppress=False, trigger_on_release=False)
-            keyboard.add_hotkey(self.s.record_hotkey, lambda: self.root.after(0, self.toggle_recording), suppress=False, trigger_on_release=False)
-            keyboard.add_hotkey(self.s.paste_last_hotkey, lambda: self.root.after(0, self.paste_last), suppress=False, trigger_on_release=False)
-            keyboard.add_hotkey(self.s.toggle_output_hotkey, lambda: self.root.after(0, self.cycle_output), suppress=False, trigger_on_release=False)
-            keyboard.add_hotkey(self.s.toggle_enter_hotkey, lambda: self.root.after(0, self.toggle_enter), suppress=False, trigger_on_release=False)
-            self.hotkey_status_brief = "단축키 등록됨"
-            self.refresh_quick_start()
-            self.log("Hotkeys registered")
-        except Exception as exc:
-            self.hotkey_status_brief = f"단축키 등록 실패 ({exc})"
-            self.refresh_quick_start()
-            self.log(f"Hotkey registration failed: {exc}")
+            for field, action in (
+                ("always_listen_hotkey", self.toggle_always_listen),
+                ("record_hotkey", self.toggle_recording),
+                ("paste_last_hotkey", self.paste_last),
+                ("toggle_output_hotkey", self.cycle_output),
+                ("toggle_enter_hotkey", self.toggle_enter),
+            ):
+                pending.append(keyboard.add_hotkey(getattr(self.s, field), dispatch(action),
+                                                   suppress=False, trigger_on_release=False))
+        except Exception:
+            cleanup(pending)
+            self.hotkey_status_brief = "단축키 등록 실패 · " + ("이전 단축키 사용 중" if previous else "버튼으로 사용하세요")
+            self.log(self.hotkey_status_brief)
+            return False
+        self._hotkey_token = token
+        self._hotkey_handles = pending
+        cleanup(previous)
+        self.hotkey_status_brief = "단축키 등록됨"
+        self.log("Hotkeys registered")
+        return True
 
     def beep(self, kind):
         if not self.s.beep_feedback:
@@ -436,6 +462,33 @@ class AppRuntimeMixin:
                     return
         except Exception:
             pass
+
+    def capture_target(self) -> RecordingTarget:
+        info = fg_info()
+        context = target_context_key(info) if is_target_window(info) else None
+        s = self.s
+        return RecordingTarget(context, self.target_generation,
+                               (s.output_mode, s.auto_enter, s.paste_hotkey),
+                               s.review_only or self.delivery_paused, s.history_enabled)
+
+    def listening_target(self):
+        target = self.capture_target()
+        return target if target.context else None
+
+    def hold_delivery(self):
+        self.delivery_paused = True
+        self.refresh_status()
+        self.log("입력 대상 또는 출력 설정을 확인할 수 없어 자동 입력을 보류했습니다. 본문을 확인하세요.")
+        if hasattr(self, "delivery_notice"):
+            self.delivery_notice.grid()
+
+    def resume_delivery(self):
+        self.target_generation = getattr(self, "target_generation", 0) + 1
+        self.resumed_generation = self.target_generation
+        self.delivery_paused = False
+        self.refresh_status()
+        self.delivery_notice.grid_remove()
+        self.log("다음 녹음부터 현재 설정을 적용합니다. 보류한 본문은 다시 전송하지 않습니다.")
 
     def target_active(self) -> bool:
         info = fg_info()
@@ -477,6 +530,7 @@ class AppRuntimeMixin:
             try:
                 if not self.save_from_ui() or self.listen.on:
                     return
+                self.recording_target = self.capture_target()
                 self.rec.start()
                 self.beep("start")
                 self.refresh_status("Recording")
@@ -488,13 +542,14 @@ class AppRuntimeMixin:
     def stop_recording(self):
         audio = self.rec.stop()
         self.beep("stop")
-        self.queue_audio(audio, "manual")
+        self.queue_audio(audio, "manual", self.recording_target)
+        self.recording_target = None
         self.refresh_status()
 
-    def enqueue_audio(self, audio, source):
-        self.res_q.put(("captured", {"audio": audio, "source": source}))
+    def enqueue_audio(self, audio, source, target=None):
+        self.res_q.put(("captured", {"audio": audio, "source": source, "target": target}))
 
-    def queue_audio(self, audio, source):
+    def queue_audio(self, audio, source, target=None):
         duration = len(audio) / max(self.s.sample_rate, 1)
         if duration < self.s.min_record_seconds:
             self.log(f"Ignored {source} audio because it was too short")
@@ -503,7 +558,13 @@ class AppRuntimeMixin:
             trimmed = trim_silence(audio, self.s.trim_threshold)
             if trimmed.size:
                 audio = trimmed
-        self.jobs.put((audio, source, replace(self.s)))
+        capture = replace(self.s)
+        if target is not None:
+            capture.review_only |= target.review
+            capture.history_enabled &= target.history
+        else:
+            capture.review_only = True
+        self.jobs.put((audio, source, capture, target))
         queue_depth = self.jobs.qsize()
         if self.transcribing or queue_depth > 1:
             self.log(f"Queued {source} audio for background transcription ({queue_depth} waiting)")
@@ -511,7 +572,7 @@ class AppRuntimeMixin:
 
     def _transcription_loop(self):
         while True:
-            audio, source, capture = self.jobs.get()
+            audio, source, capture, target = self.jobs.get()
             started = time.perf_counter()
             path = None
             try:
@@ -526,6 +587,7 @@ class AppRuntimeMixin:
                         "done",
                         {
                             "text": raw_text,
+                            "target": target,
                             "review_only": capture.review_only,
                             "history_enabled": capture.history_enabled,
                             "elapsed": time.perf_counter() - started,
@@ -643,7 +705,7 @@ class AppRuntimeMixin:
             while True:
                 kind, payload = self.res_q.get_nowait()
                 if kind == "captured":
-                    self.queue_audio(payload["audio"], payload["source"])
+                    self.queue_audio(payload["audio"], payload["source"], payload.get("target"))
                 elif kind == "started":
                     self.transcribing = True
                     self.active_transcription_source = payload["source"]
@@ -656,21 +718,28 @@ class AppRuntimeMixin:
                         self.beep("error")
                         self.log(f"No speech detected from {payload['source']}")
                         continue
-                    review = self.s.review_only or payload.get("review_only", False)
+                    target = payload.get("target")
+                    review = self.s.review_only or payload.get("review_only", False) or getattr(self, "delivery_paused", False)
+                    if target and target.generation < getattr(self, "resumed_generation", 0):
+                        review = True
+                    if not review and (target is None or not target.allows(self.capture_target())):
+                        self.hold_delivery()
+                        review = True
                     if not review and self.is_voice_command_text(payload["text"]):
                         if self.handle_voice_command(payload["text"]):
                             self.beep("done")
                         else:
                             self.beep("error")
                         continue
-                    if review and hasattr(self, "txt"):
-                        previous = self.txt.get("1.0", "end-1c").strip()
+                    if review:
+                        previous = self.txt.get("1.0", "end-1c") if hasattr(self, "txt") else self.last
                         self.last = (previous + "\n" + payload["text"]).strip()
-                        self.txt.delete("1.0", "end")
-                        self.txt.insert("1.0", self.last)
-                        self.txt.see("end")
+                        if hasattr(self, "txt"):
+                            self.txt.delete("1.0", "end")
+                            self.txt.insert("1.0", self.last)
+                            self.txt.see("end")
                     else:
-                        self._update_latest_transcript(payload["text"])
+                        self._update_latest_transcript(payload["text"], copy=False)
                     if self.s.history_enabled and payload.get("history_enabled", True):
                         try:
                             append_history(
@@ -685,8 +754,10 @@ class AppRuntimeMixin:
                             self.refresh_history_browser()
                         except OSError:
                             self.log("기록 저장 실패 · 데이터 폴더와 저장 공간을 확인하세요.")
-                    if not review:
-                        self.emit_text(self.last)
+                    if not review and not self.emit_text(self.last, expected_context=target.context):
+                        self.hold_delivery()
+                        self.beep("error")
+                        continue
                     self.model_status_brief = "전사 모델 준비됨"
                     self.beep("done")
                     self.log(f"Transcript ready from {payload['source']} in {float(payload['elapsed']):.2f}s for {float(payload['audio_seconds']):.2f}s audio")
@@ -742,10 +813,13 @@ class AppRuntimeMixin:
             self.log("Target window active" if active else "Target window inactive")
         if active:
             self.last_target_window = info
+        if context != self.last_target_context:
+            self.target_generation = getattr(self, "target_generation", 0) + 1
         self.last_target_context = context
         self.root.after(150, self.poll_target)
 
     def close(self):
+        self._hotkey_token = None
         if self.rec.on:
             try:
                 self.rec.stop()

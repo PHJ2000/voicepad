@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 
@@ -39,10 +40,10 @@ class _HistoryHarness(AppActionsMixin):
     def log(self, message):
         self.logs.append(message)
 
-    def _update_latest_transcript(self, text):
+    def _update_latest_transcript(self, text, **kwargs):
         self.updated.append(text)
 
-    def emit_text(self, text):
+    def emit_text(self, text, *, expected_context=None):
         self.emitted.append(text)
         return True
 
@@ -65,7 +66,10 @@ class HistoryBrowserTests(unittest.TestCase):
         harness.last_target_window = WinInfo(hwnd=77, pid=200, title="메모장", cls="Notepad", proc="notepad.exe")
         focused: list[int] = []
 
-        actions_module.fg_info = lambda: WinInfo(hwnd=1, pid=actions_module.APP_PID, title="Voicepad", cls="TkTopLevel", proc="pythonw.exe")
+        app = WinInfo(hwnd=1, pid=actions_module.APP_PID, title="Voicepad", cls="TkTopLevel", proc="pythonw.exe")
+        self.enterContext(patch.object(actions_module, "is_target_window", return_value=True))
+        self.enterContext(patch.object(actions_module, "target_context_key", return_value=(77, 200)))
+        actions_module.fg_info = lambda: harness.last_target_window if focused else app
         actions_module.focus_window = lambda hwnd: focused.append(hwnd) or True
 
         result = harness.paste_selected_history()
