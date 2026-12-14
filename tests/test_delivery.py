@@ -164,6 +164,48 @@ class PasteTests(unittest.TestCase):
         self.assertEqual([(x.args[0], x.kwargs["expected_revision"]) for x in self.write.call_args_list],
                          [("입력", 11), ("원래", 12)])
 
+    def test_standard_edit_does_not_send_a_second_paste(self):
+        with patch.object(output, "native_edit_paste", return_value=True) as native:
+            self.assertTrue(self.emit())
+        native.assert_called_once_with(A.context, "ctrl+v")
+        self.keys.press_and_release.assert_not_called()
+        self.assertEqual(self.write.call_count, 2)
+
+    def test_unconfirmed_edit_never_replays_as_keys_or_enter(self):
+        self.app.s.auto_enter = True
+        with patch.object(output, "native_edit_paste", return_value=False):
+            self.assertFalse(self.emit())
+        self.keys.press_and_release.assert_not_called()
+        self.assertEqual(self.write.call_args.args[0], "원래")
+
+    def test_native_control_styles(self):
+        user = Mock()
+        for style in [0, 0x50000020, 0x50000800, 0x58000000]:
+            user.GetWindowLongW.return_value = style
+            self.assertFalse(targeting._editable_control(user, 71))
+        user.GetWindowLongW.return_value = 0x50800080
+        self.assertTrue(targeting._editable_control(user, 71))
+        user.GetWindowLongW.assert_called_with(71, -16)
+
+    def test_native_paste_requires_the_identical_focused_control(self):
+        field = (100, 55, 72, 72, "Edit", "Edit")
+        info = WinInfo(100, 55, "demo", "example", "test.exe")
+        import ctypes
+        user = Mock()
+        user.GetWindowLongW.return_value = 0x50000000
+        user.SendMessageTimeoutW.return_value = 1
+        with (patch.object(targeting, "os", SimpleNamespace(name="nt")),
+              patch.object(ctypes, "windll", SimpleNamespace(user32=user), create=True),
+              patch.object(targeting, "fg_info", return_value=info),
+              patch.object(targeting, "target_context_key", return_value=field) as current,
+              patch.object(targeting, "is_target_window", return_value=True)):
+            self.assertIsNone(targeting.native_edit_paste(field, "shift+insert"))
+            self.assertTrue(targeting.native_edit_paste(field, "ctrl+v"))
+            self.assertEqual(user.SendMessageTimeoutW.call_args.args[:2], (72, 0x302))
+            current.return_value = (100, 55, 73, 73, "Edit", "Edit")
+            self.assertFalse(targeting.native_edit_paste(field, "ctrl+v"))
+            user.SendMessageTimeoutW.assert_called_once()
+
     def test_newer_copy_before_paste(self):
         self.revision.return_value = 13
         self.assertFalse(self.emit())

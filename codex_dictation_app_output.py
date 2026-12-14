@@ -13,6 +13,7 @@ from codex_dictation_targeting import (
     clipboard_revision,
     clipboard_snapshot,
     is_target_window,
+    native_edit_paste,
     fg_info,
     get_clipboard_text,
     has_precise_text_focus,
@@ -186,10 +187,15 @@ class AppOutputMixin:
                 time.sleep(0.05)
                 if not self._target_matches(expected) or clipboard_revision() != temporary[0]:
                     return False
-                keyboard.press_and_release(self._paste_hotkey())
+                hotkey = self._paste_hotkey()
+                handled = native_edit_paste(expected, hotkey)
+                if handled is not None:
+                    return handled
+                keyboard.press_and_release(hotkey)
+                # Keyboard input is queued. Let the target process its paste before restoring.
+                time.sleep(0.12)
                 return True
             finally:
-                time.sleep(0.03)
                 # Compare under OpenClipboard too. Another application's copy
                 # must win even in the gap between this check and restoration.
                 if clipboard_revision() == temporary[0]:

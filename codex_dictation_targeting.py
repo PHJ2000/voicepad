@@ -77,6 +77,13 @@ def _configure_clipboard_api():
     user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
     user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
     user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+    user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.GetWindowLongW.restype = wintypes.LONG
+    user32.SendMessageTimeoutW.argtypes = [
+        wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM,
+        wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t),
+    ]
+    user32.SendMessageTimeoutW.restype = ctypes.c_ssize_t
     user32.OpenClipboard.argtypes = [wintypes.HWND]
     user32.OpenClipboard.restype = wintypes.BOOL
     user32.CloseClipboard.argtypes = []
@@ -323,6 +330,44 @@ def gui_focus_info(info: WinInfo | None) -> FocusInfo | None:
         return None
 
 
+def _editable_control(user32, hwnd: int) -> bool:
+    # ES_PASSWORD, ES_READONLY and WS_DISABLED. A vanished handle has no usable style.
+    style = user32.GetWindowLongW(hwnd, -16)
+    return bool(style and not style & (0x20 | 0x800 | 0x08000000))
+
+
+def _protected_focus(focus: FocusInfo | None) -> bool:
+    if os.name != "nt" or not focus:
+        return False
+    cls = focus.focus_cls.lower()
+    if cls != "edit" and not cls.startswith("richedit"):
+        return False
+    return not focus.focus_hwnd or not _editable_control(ctypes.windll.user32, focus.focus_hwnd)
+
+
+def native_edit_paste(context, hotkey: str) -> bool | None:
+    """Use synchronous WM_PASTE on a standard EDIT with the default paste binding.
+
+    None selects the configured keyboard path. A timeout is ambiguous, so never
+    retry the message as a hotkey when the control may have already handled it.
+    """
+    if (os.name != "nt" or not context or len(context) < 6 or
+            context[4].lower() != "edit" or hotkey.lower() != "ctrl+v"):
+        return None
+    info = fg_info()
+    if not info or target_context_key(info) != context or not is_target_window(info):
+        return False
+    user32 = ctypes.windll.user32
+    field = context[2]
+    if not field or not _editable_control(user32, field):
+        return False
+    response = ctypes.c_size_t()
+    # Abort on hangs and fail when the original control is destroyed during delivery.
+    return bool(user32.SendMessageTimeoutW(
+        field, 0x0302, 0, 0, 0x0002 | 0x0020, 800, ctypes.byref(response)
+    ))
+
+
 def is_general_input_target(info: WinInfo | None) -> bool:
     if not info:
         return False
@@ -332,6 +377,8 @@ def is_general_input_target(info: WinInfo | None) -> bool:
         return False
     focus = gui_focus_info(info)
     if not focus:
+        return False
+    if _protected_focus(focus):
         return False
     if info.proc in WINDOWS_SEARCH_PROCS:
         return True
@@ -425,7 +472,12 @@ def target_context_key(info: WinInfo | None):
 
 
 def is_target_window(info: WinInfo | None) -> bool:
-    return bool(info and (is_terminal(info) or is_general_input_target(info)))
+    if not info:
+        return False
+    if not is_terminal(info):
+        return is_general_input_target(info)
+    # Terminal detection includes title hints; these must never override a protected field.
+    return os.name != "nt" or not _protected_focus(gui_focus_info(info))
 
 
 def list_terminal_windows() -> list[WinInfo]:
