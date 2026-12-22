@@ -6,32 +6,32 @@ import os
 import shutil
 import subprocess
 import threading
-from pathlib import Path
 
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
-from voicepad_captions import Cue, export, read_project
-from voicepad_storage import write_text
+from voicepad_captions import Cue, read_project
 
 from . import shortcut
 from .capture import InputProblem, sources
 from .core import (
     APP_ID,
-    DEVICES,
     KEY_LABEL,
     LANGUAGES,
     LIMIT,
     PROFILES,
-    ROOT,
     Preferences,
-    choose_source,
     installed_models,
 )
+from .devices import InputMenu, input_warning
+from .dialogs import LocalFiles, choose_caption_format
+from .documents import SaveRequest
+from .editor import TranscriptEditor
 from .session import Session
+from .settings import show_settings
 from .visuals import CSS, Waveform, box, button, label, margin
 
 
@@ -98,11 +98,11 @@ class Desk(Adw.ApplicationWindow):
         if choices and self.prefs.profile not in choices:
             self.prefs.profile = choices[0]
         self.session = Session(self.prefs, dispatch, self.on_session)
-        self.device_list = []
+        self.inputs = InputMenu.build([], self.prefs.source)
         self.refreshing = False
         self.loading = True
-        self.closed = self.changed = self.asking = False
-        self.generation = 0
+        self.files = LocalFiles()
+        self.closed = False
         self.last_text = ""
         self.caption_file = self.cues = None
         self._build()
@@ -207,139 +207,25 @@ class Desk(Adw.ApplicationWindow):
         self.preview.set_visible(False)
         self.preview.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
         content.append(self.preview)
-        self.text = Gtk.TextView(
-            wrap_mode=Gtk.WrapMode.WORD_CHAR,
-            left_margin=16,
-            right_margin=16,
-            top_margin=16,
-            bottom_margin=16,
-            pixels_below_lines=4,
-            accepts_tab=False,
+        self.editor = TranscriptEditor(
+            content,
+            self.engine,
+            clear_text=self.clear_text,
+            save_text=self.save_text,
+            save_cues=self.save_cues,
+            copy_last=self.copy_last,
+            copy_text=self.copy_text,
         )
-        self.text.add_css_class("vp-editor")
-        self.text.update_property([Gtk.AccessibleProperty.LABEL], ["받아쓰기 본문"])
-        self.buf = self.text.get_buffer()
-        self.buf.set_enable_undo(True)
-        self.buf.set_max_undo_levels(80)
-        self.buf.connect("changed", self.edited)
-        self.buf.connect(
-            "notify::has-selection",
-            lambda *_: self.copy_btn.set_tooltip_text(
-                "선택한 부분 복사"
-                if self.buf.get_has_selection()
-                else "본문 전체 복사  Ctrl+Shift+C"
-            ),
+        self.buf, self.text, self.info = (
+            self.editor.buf,
+            self.editor.text,
+            self.editor.info,
         )
-        scroll = Gtk.ScrolledWindow(
-            child=self.text,
-            min_content_height=142,
-            vexpand=True,
-            hscrollbar_policy=Gtk.PolicyType.NEVER,
-        )
-        self.hint = margin(
-            label(
-                "녹음을 마치면 여기에 글이 나타나요.\n직접 입력하거나 파일을 열어도 됩니다.",
-                "vp-muted",
-                wrap=True,
-            ),
-            16,
-            16,
-        )
-        self.hint.set_valign(Gtk.Align.START)
-        self.hint.set_can_target(False)
-        editor = Gtk.Overlay(child=scroll)
-        editor.add_overlay(self.hint)
-        editor.add_css_class("vp-list")
-        self.count = label("0자", "vp-muted", expand=True)
-        clear = button(
-            "edit-clear-all-symbolic",
-            "",
-            self.clear_text,
-            cls="flat",
-            hint="본문 비우기 · Ctrl+Z로 복구 가능",
-        )
-        undo = button(
-            "edit-undo-symbolic",
-            "",
-            lambda: self.buf.undo() if self.buf.get_can_undo() else None,
-            cls="flat",
-            hint="실행 취소  Ctrl+Z",
-        )
-        self.buf.bind_property(
-            "can-undo", undo, "sensitive", GObject.BindingFlags.SYNC_CREATE
-        )
-        self.clear_btn = clear
-        content.append(
-            box(
-                label("받아쓴 글", "vp-title"),
-                self.count,
-                self.engine,
-                undo,
-                clear,
-                gap=6,
-            )
-        )
-        content.append(editor)
-        self.info = label(
-            "이 PC에서 처리하며 녹음과 본문은 자동 저장하지 않아요.",
-            "vp-muted",
-            expand=True,
-            wrap=True,
-        )
-        self.info.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
-        content.append(self.info)
-        self.save_btn = button(
-            "document-save-symbolic",
-            "저장",
-            self.save_text,
-            cls="vp-action",
-            hint="본문을 텍스트로 저장  Ctrl+S",
-        )
-        self.cue_btn = button(
-            "media-view-subtitles-symbolic",
-            "자막",
-            self.save_cues,
-            cls="vp-action",
-            hint="마지막 파일의 인식 결과 내보내기",
-        )
-        self.last_btn = button(
-            "edit-copy-symbolic",
-            "마지막 문장",
-            self.copy_last,
-            cls="flat",
-            hint="직전 녹음만 복사  Ctrl+Shift+L",
-        )
-        self.copy_btn = button(
-            "edit-copy-symbolic",
-            "복사",
-            self.copy_text,
-            cls="suggested-action",
-            hint="선택한 부분 또는 전체 복사  Ctrl+Shift+C",
-        )
-        self.copy_btn.add_css_class("vp-action")
-        self.cue_btn.set_visible(False)
-        self.last_btn.set_visible(False)
-        self.footer = box(
-            self.last_btn,
-            Gtk.Box(hexpand=True),
-            self.cue_btn,
-            self.save_btn,
-            self.copy_btn,
-            gap=6,
-        )
-        content.append(self.footer)
-        self.edited()
         self.update_keys()
 
-    def edited(self, *_):
-        n = self.buf.get_char_count()
-        self.hint.set_visible(not n)
-        self.count.set_text(f"{n:,}자")
-        for b in (self.save_btn, self.copy_btn, self.clear_btn):
-            b.set_sensitive(bool(n))
-        if not self.loading:
-            self.generation += 1
-            self.changed = bool(n)
+    @property
+    def changed(self):
+        return self.editor.changed
 
     def warn(self, text=""):
         self.warning.set_text(text)
@@ -378,43 +264,45 @@ class Desk(Adw.ApplicationWindow):
     def _devices(self, rows, issue):
         if self.closed:
             return
-        self.device_list = rows
-        selected = choose_source(rows, self.prefs.source)
-        labels = [s.label for s in rows]
-        self.source_placeholder = not bool(selected)
-        if self.source_placeholder:
-            labels.insert(0, "마이크 선택" if rows else "입력 장치 없음")
-        self.input.set_model(Gtk.StringList.new(labels))
-        self.input.set_selected(rows.index(selected) if selected else 0)
+        self.refreshing = True
+        self.inputs = InputMenu.build(rows, self.prefs.source)
+        self.input.set_model(Gtk.StringList.new(self.inputs.labels))
+        self.input.set_selected(self.inputs.index)
         self.refreshing = False
         self.rescan.set_sensitive(self.session.state == "idle")
         if self.session.state == "idle":
             self.check_source(issue)
 
+    def selected_source(self):
+        return self.inputs.at(self.input.get_selected())
+
     def check_source(self, issue=""):
-        selected = choose_source(self.device_list, self.prefs.source)
-        if not installed_models():
-            issue = (
-                "설치된 모델이 없어요. 설치 프로그램에서 오프라인 모델을 준비하세요."
-            )
-        elif not selected and not issue:
-            issue = "마이크를 연결하고 목록에서 선택한 뒤 녹음하세요."
-        elif selected and selected.muted:
-            issue = "선택한 마이크가 음소거 상태예요. 다른 마이크를 고르거나 소리 설정에서 해제하세요."
-        self.warn(issue)
+        self.warn(
+            input_warning(self.selected_source(), bool(installed_models()), issue)
+        )
 
     def on_source(self, *args):
         if self.refreshing or self.loading:
             return
-        index = self.input.get_selected() - int(self.source_placeholder)
-        if 0 <= index < len(self.device_list):
-            self.prefs.source = self.device_list[index].name
+        selected = self.selected_source()
+        if selected:
+            self.prefs.source = selected.name
             self.persist()
-            self.check_source()
+            if self.inputs.entries[0] is None:
+                # GtkDropDown still owns the selection signal's source model.
+                # Replace it on the next main-loop turn, unless a rescan won.
+                dispatch(self._remove_placeholder, self.inputs)
+        self.check_source()
+
+    def _remove_placeholder(self, menu):
+        if not self.refreshing and menu is self.inputs and not self.closed:
+            self._devices([row for row in menu.entries if row], "")
 
     def on_language(self, *args):
-        self.prefs.language = list(LANGUAGES)[self.language.get_selected()]
-        self.persist()
+        index = self.language.get_selected()
+        if index < len(LANGUAGES):
+            self.prefs.language = list(LANGUAGES)[index]
+            self.persist()
 
     def toggle(self, remote=False):
         if self.asking or self.get_visible_dialog():
@@ -423,7 +311,7 @@ class Desk(Adw.ApplicationWindow):
         if self.session.state in ("file", "finishing"):
             self.notice("현재 작업이 끝나면 녹음할 수 있어요.")
             return
-        selected = choose_source(self.device_list, self.prefs.source)
+        selected = self.selected_source()
         self.session.toggle(remote, selected.name if selected else "")
 
     def cancel(self):
@@ -541,7 +429,9 @@ class Desk(Adw.ApplicationWindow):
             text, problem = args
             self.accept_recording(text)
             self.warn(f"{problem} 인식이 끝난 부분만 복구했어요.")
-            self.info.set_text(f"{len(text):,}자 추가 · 본문을 확인한 뒤 직접 복사하세요.")
+            self.info.set_text(
+                f"{len(text):,}자 추가 · 본문을 확인한 뒤 직접 복사하세요."
+            )
             if not self.is_active():
                 self.present()
         elif event == "text":
@@ -562,38 +452,27 @@ class Desk(Adw.ApplicationWindow):
     def accept_recording(self, text):
         self.append_text(text)
         self.last_text = text
-        self.last_btn.set_visible(True)
+        self.editor.last_btn.set_visible(True)
 
     def accept_file(self, cues, path, latency):
         self.cues, self.caption_file = cues, path
         self.append_text("\n".join(c.text for c in cues))
-        self.cue_btn.set_visible(True)
+        self.editor.cue_btn.set_visible(True)
         self.info.set_text(
             f"파일의 {len(cues):,}개 구간을 추가했어요.  ·  {latency:.1f}초  ·  자막에서 원래 구간을 저장할 수 있어요."
         )
 
     def append_text(self, text):
-        end = self.buf.get_end_iter()
-        prefix = "\n" if not end.starts_line() else ""
-        self.buf.begin_user_action()
-        self.buf.insert(end, prefix + text)
-        self.buf.place_cursor(self.buf.get_end_iter())
-        self.buf.end_user_action()
-        self.text.scroll_to_mark(self.buf.get_insert(), 0.05, False, 0, 1)
+        self.editor.append_text(text)
 
     def clear_text(self):
-        self.buf.begin_user_action()
-        self.buf.delete(*self.buf.get_bounds())
-        self.buf.end_user_action()
+        self.editor.clear_text()
         self.cues = self.caption_file = None
-        self.cue_btn.set_visible(False)
         self.last_text = ""
-        self.last_btn.set_visible(False)
         self.info.set_text("본문을 비웠어요. Ctrl+Z로 되돌릴 수 있어요.")
 
     def get_text(self, selected=False):
-        bounds = self.buf.get_selection_bounds() if selected else None
-        return self.buf.get_text(*(bounds or self.buf.get_bounds()), True)
+        return self.editor.get_text(selected)
 
     def copy_text(self):
         self.copy(self.get_text(True))
@@ -628,23 +507,13 @@ class Desk(Adw.ApplicationWindow):
 
         threading.Thread(target=run, daemon=True).start()
 
-    def load_file(self):
-        if self.session.state != "idle" or self.asking:
-            return
-        picker = Gtk.FileDialog(title="오디오·영상 또는 Voicepad 자막 열기", modal=True)
-        self.asking = True
-        picker.open(self, None, self._loaded)
+    @property
+    def asking(self):
+        return self.files.pending is not None
 
-    def _loaded(self, picker, reply):
-        self.asking = False
-        try:
-            file = picker.open_finish(reply)
-        except GLib.Error:
-            return
-        if not file or not file.get_path():
-            self.warn("이 컴퓨터에 저장된 파일을 선택하세요.")
-            return
-        self.read(Path(file.get_path()))
+    def load_file(self):
+        if not self.closed and self.session.state == "idle":
+            self.files.choose(self, self.read, self.warn)
 
     def read(self, path):
         if self.closed or self.session.state != "idle":
@@ -661,177 +530,57 @@ class Desk(Adw.ApplicationWindow):
             self.session.file(path)
 
     def save_text(self):
-        if self.get_text().strip():
-            self._choose_save("txt")
+        self._choose_save("txt")
 
     def save_cues(self):
-        if not self.cues:
-            return
-        dialog = Adw.AlertDialog(
-            heading="파일의 원래 자막 저장",
-            body="마지막으로 연 파일의 시간과 인식 결과를 저장해요. 본문에서 수정한 글은 ‘저장’으로 따로 보관하세요.",
-        )
-        for key, title in (
-            ("cancel", "취소"),
-            ("srt", "SRT"),
-            ("vtt", "WebVTT"),
-            ("json", "편집용 JSON"),
-        ):
-            dialog.add_response(key, title)
-        dialog.set_close_response("cancel")
-        dialog.connect(
-            "response",
-            lambda _, reply: self._choose_save(reply) if reply != "cancel" else None,
-        )
-        dialog.present(self)
+        if self.cues and not self.closed:
+            choose_caption_format(self, self._choose_save)
 
     def _choose_save(self, kind):
-        if self.asking:
+        if self.closed or self.asking:
             return
-        self.asking = True
-        dialog = Gtk.FileDialog(
-            title="다른 이름으로 저장", initial_name=f"Voicepad.{kind}", modal=True
-        )
+        at = self.editor.generation
+        if kind == "txt":
+            text = self.get_text()
+            if not text.strip():
+                return
+            request = SaveRequest(kind, self.caption_file, text=text)
+        else:
+            if not self.cues:
+                return
+            request = SaveRequest(kind, self.caption_file, cues=tuple(self.cues))
 
-        def saved(picker, reply):
-            self.asking = False
-            try:
-                file = picker.save_finish(reply)
-            except GLib.Error:
-                return
-            if not file or not file.get_path():
-                self.warn("로컬 폴더를 선택하세요.")
-                return
-            path = Path(file.get_path())
-            if path.suffix.lower() != "." + kind:
-                self.warn(f"파일 이름을 .{kind}로 끝내 주세요.")
+        def save(path):
+            if self.closed:
                 return
             try:
-                if kind == "txt":
-                    if (
-                        self.caption_file
-                        and path.resolve() == self.caption_file.resolve()
-                    ):
-                        raise ValueError("원본 파일과 다른 경로를 선택하세요.")
-                    write_text(path, self.get_text(), overwrite=True)
-                    self.changed = False
-                else:
-                    export(
-                        self.cues, kind, path, source=self.caption_file, overwrite=True
-                    )
-                self.notice("저장했어요.")
+                request.write(path)
             except (OSError, ValueError):
-                self.warn(
-                    "이 위치에 저장할 수 없어요. 원본과 다른 이름과 폴더를 선택하세요."
-                )
+                if path.suffix.lower() != "." + kind:
+                    self.warn(f"파일 이름을 .{kind}로 끝내 주세요.")
+                else:
+                    self.warn(
+                        "이 위치에 저장할 수 없어요. 원본과 다른 이름과 폴더를 선택하세요."
+                    )
+                return
+            if kind == "txt" and not self.editor.mark_saved(at):
+                self.notice("저장 창을 연 뒤 추가된 글은 한 번 더 저장하세요.")
+            else:
+                self.notice("저장했어요.")
 
-        dialog.save(self, None, saved)
+        self.files.choose(self, save, self.warn, kind=kind)
 
     def settings(self):
         if self.session.state != "idle" or self.get_visible_dialog():
             return
-        p = self.prefs
-        dialog = Adw.PreferencesDialog(title="Voicepad 설정")
-        page = Adw.PreferencesPage(title="받아쓰기")
-        dialog.add(page)
-        group = Adw.PreferencesGroup(
-            title="인식",
-            description="녹음은 PC 메모리에서 처리합니다. 대기 3분 뒤 모델을 메모리에서 내립니다.",
+        show_settings(
+            self,
+            self.prefs,
+            installed_models(),
+            persist=self.persist,
+            update_keys=self.update_keys,
+            warm=self.session.warm,
         )
-        page.add(group)
-
-        def combo(data, key, title):
-            current = list(data).index(getattr(p, key))
-            row = Adw.ComboRow(
-                title=title,
-                model=Gtk.StringList.new(list(data.values())),
-                selected=current,
-            )
-
-            def select(*_):
-                setattr(p, key, list(data)[row.get_selected()])
-                self.persist()
-
-            row.connect("notify::selected", select)
-            group.add(row)
-
-        available = {k: PROFILES[k] for k in installed_models()}
-        if available:
-            combo(available, "profile", "모델")
-        combo(DEVICES, "device", "연산 장치")
-
-        def switch(group, key, title, subtitle):
-            row = Adw.SwitchRow(title=title, subtitle=subtitle, active=getattr(p, key))
-
-            def change(*_):
-                setattr(p, key, row.get_active())
-                self.persist()
-
-            row.connect("notify::active", change)
-            group.add(row)
-
-        switch(
-            group,
-            "live",
-            "녹음 중 미리 보기",
-            "중간 결과는 바뀔 수 있어요. 녹음을 마치면 본문에 한 번만 추가합니다.",
-        )
-        words = Adw.EntryRow(title="자주 쓰는 단어 · 쉼표로 구분")
-        words.set_text(p.words)
-        words.set_max_length(180)
-        group.add(words)
-        group = Adw.PreferencesGroup(
-            title="다른 앱에서 사용",
-            description="키를 한 번 누르면 시작하고 다시 누르면 종료합니다. 다른 앱에 자동으로 전송하지 않습니다.",
-        )
-        page.add(group)
-        key = Adw.SwitchRow(
-            title="전역 단축키",
-            subtitle=KEY_LABEL + "   ·   이 앱 안에서는 F8",
-            active=shortcut.active(),
-        )
-        group.add(key)
-
-        def change_key(*_):
-            if key.get_active() == shortcut.active():
-                return
-            try:
-                shortcut.set_enabled(key.get_active())
-            except (RuntimeError, GLib.Error, TypeError, ValueError) as exc:
-                key.set_active(shortcut.active())
-                dialog.add_toast(
-                    Adw.Toast(title=GLib.markup_escape_text(str(exc)[:160]))
-                )
-            self.update_keys()
-
-        key.connect("notify::active", change_key)
-        switch(
-            group,
-            "auto_copy",
-            "녹음 종료 후 자동 복사",
-            "이번에 받아쓴 글로 클립보드를 바꿉니다. 클립보드 관리자가 기록을 저장할 수 있어요.",
-        )
-        group = Adw.PreferencesGroup(title="파일 자막")
-        page.add(group)
-        studio = Adw.ActionRow(
-            title="자막 편집기 열기",
-            subtitle="자막 JSON을 열어 구간별 시간과 글을 수정하세요.",
-            activatable=True,
-        )
-        studio.add_suffix(Gtk.Image.new_from_icon_name("document-edit-symbolic"))
-        studio.connect(
-            "activated",
-            lambda *_: subprocess.Popen([str(ROOT / "voicepad"), "--studio"], cwd=ROOT),
-        )
-        group.add(studio)
-
-        def done(*_):
-            p.words = " ".join(words.get_text().split())[:180]
-            self.persist()
-            self.session.warm()
-
-        dialog.connect("closed", done)
-        dialog.present(self)
 
     def close_request(self, *_):
         if self.closed:
@@ -864,6 +613,7 @@ class Desk(Adw.ApplicationWindow):
     def shutdown(self):
         if not self.closed:
             self.closed = True
+            self.files.close()
             self.session.close()
             self.get_application().withdraw_notification("voicepad-state")
 
@@ -878,7 +628,7 @@ class App(Adw.Application):
     def do_startup(self):
         Adw.Application.do_startup(self)
         provider = Gtk.CssProvider()
-        provider.load_from_data(CSS)
+        provider.load_from_string(CSS.decode("utf-8"))
         Gtk.StyleContext.add_provider_for_display(
             Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
         )

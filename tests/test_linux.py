@@ -239,6 +239,30 @@ class SessionTests(unittest.TestCase):
         self.finish()
         self.assertFalse(any(x[0] in ("recovered", "text", "error") for x in self.out))
 
+    def test_completed_take_ignores_duplicate_end_and_late_audio(self):
+        self.result("완료")
+        self.finish()
+        recorded = list(self.out)
+        self.assertEqual(recorded[-1][0], "text")
+        self.result("늦은 음성")
+        self.finish("disconnected")
+        self.cb("input_error", "늦은 오류")
+        self.assertEqual(self.out, recorded)
+
+    def test_late_file_callbacks_cannot_duplicate_or_replace_a_transcript(self):
+        from pathlib import Path
+
+        self.s.cancel()
+        self.s.file(Path("발표.wav"))
+        job = self.Client.return_value.submit.call_args.args[0]
+        result = {"cues": [{"text": "완료"}], "latency": 0.5}
+        self.s._result(job, "complete", result)
+        self.s._result(job, "complete", result)
+        self.s._result(job, "progress", {"text": "읽는 중", "percent": 99})
+        self.assertEqual(sum(x[0] == "file" for x in self.out), 1)
+        self.assertEqual(self.out[-1][0], "file")
+        self.assertEqual(self.s.state, "idle")
+
     def test_stop_while_starting(self):
         self.s.cancel()
         self.s.toggle()

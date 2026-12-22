@@ -7,8 +7,9 @@ from dataclasses import replace
 from pathlib import Path
 
 from .capture import Recorder
-from .client import Client, Request
+from .client import Client
 from .core import RATE, Preferences, installed_models
+from .protocol import Request
 
 
 class Session:
@@ -32,7 +33,11 @@ class Session:
         self.notify("state", new)
 
     def warm(self):
-        if self.state == "idle" and self.prefs.profile in installed_models():
+        if (
+            not self.closed
+            and self.state == "idle"
+            and self.prefs.profile in installed_models()
+        ):
             self.token += 1
             self.client.submit(Request(self.token, self.prefs, "warm"))
 
@@ -99,7 +104,7 @@ class Session:
         self.client.close()
 
     def _capture(self, token, kind, *args):
-        if self.closed or token != self.token:
+        if self.closed or token != self.token or self.recorder is None:
             return
         if kind == "started" and self.state == "starting":
             self._state("recording")
@@ -138,7 +143,7 @@ class Session:
                 self.notify("engine", "failed", {})
             self._interrupt(data["text"])
         elif event == "complete" and job.op == "file":
-            self._state("idle")
+            self._complete()
             self.notify("file", data["cues"], Path(job.path), data["latency"])
         elif event == "complete":
             if not job.draft and data["text"]:
@@ -146,30 +151,35 @@ class Session:
             if self.state == "recording":
                 text = " ".join(self.pieces + ([data["text"]] if job.draft else []))
                 self.notify("draft", text)
-        elif event == "barrier":
-            elapsed = time.monotonic() - self.ended
-            text = " ".join(self.pieces).strip()
-            self.pieces.clear()
-            self._state("idle")
-            if not text:
-                if self.captured < RATE // 4:
-                    msg = (
-                        "녹음이 너무 짧아요. F8로 시작하고 다 말한 뒤 다시 눌러 주세요."
-                    )
-                elif self.reason == "disconnected":
-                    msg = "마이크 연결이 끊겼어요. 장치를 확인하세요."
-                elif self.peak < 0.002:
-                    msg = "입력음이 작아요. 마이크와 음소거 상태를 확인하세요."
-                else:
-                    msg = "말소리를 찾지 못했어요. 입력 장치와 언어를 확인하세요."
-                self.notify("error", msg)
-            else:
-                self.notify(
-                    "text",
-                    text,
-                    self.captured / RATE,
-                    elapsed,
-                    self.reason,
-                    self.active.auto_copy and self.reason == "stop",
-                )
-            self.remote = False
+        elif event == "barrier" and self.state == "finishing" and self.recorder is None:
+            self._finish_recording()
+
+    def _complete(self):
+        # Retire the job before notifying GTK. A repeated callback with the same
+        # token must not affect this editor, even before the next take starts.
+        self.token += 1
+        self.remote = False
+        self._state("idle")
+
+    def _finish_recording(self):
+        elapsed = time.monotonic() - self.ended
+        text = " ".join(self.pieces).strip()
+        self.pieces.clear()
+        reason = self.reason
+        duration = self.captured / RATE
+        auto_copy = self.active.auto_copy and reason == "stop"
+        error = "" if text else self._empty_message()
+        self._complete()
+        if error:
+            self.notify("error", error)
+        else:
+            self.notify("text", text, duration, elapsed, reason, auto_copy)
+
+    def _empty_message(self):
+        if self.captured < RATE // 4:
+            return "녹음이 너무 짧아요. F8로 시작하고 다 말한 뒤 다시 눌러 주세요."
+        if self.reason == "disconnected":
+            return "마이크 연결이 끊겼어요. 장치를 확인하세요."
+        if self.peak < 0.002:
+            return "입력음이 작아요. 마이크와 음소거 상태를 확인하세요."
+        return "말소리를 찾지 못했어요. 입력 장치와 언어를 확인하세요."

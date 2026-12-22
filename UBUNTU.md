@@ -12,6 +12,8 @@
 - **자막** ‘파일 열기’로 오디오·영상 또는 자막 JSON을 열면 자막 버튼이 나타납니다. 마지막 파일의 원래 구간으로 SRT·WebVTT·JSON을 만듭니다. 구간별로 고치려면 JSON을 저장하고 설정의 ‘자막 편집기 열기’에서 불러오세요. 별도 편집기 사용법은 [STUDIO.md](STUDIO.md)에 있습니다.
 - **개인 단어** 이름·회사명·기술 용어를 설정에 입력해 마이크 인식 힌트로 쓸 수 있습니다. 전문 용어와 숫자는 원문을 확인하세요. 힌트는 다른 설정과 함께 `~/.config/voicepad/ubuntu.json`에 저장됩니다. 비밀번호나 민감한 내용은 등록하지 마세요.
 
+저장 창을 열면 그때의 본문이나 자막을 저장합니다. 파일을 고르는 동안 새 글이 들어오면 미저장 표시를 유지하고 한 번 더 저장하라는 안내가 나옵니다. 자막을 내보내도 따로 수정한 본문은 미저장 상태로 남습니다.
+
 ## 설치 및 업데이트
 
 Ubuntu 26.04 x86-64, GNOME Wayland에서 검증했습니다. 시스템 Python 3.11 이상과 PyGObject, GTK 4.12 이상, libadwaita 1.5 이상, PipeWire, Python 패키지 도구 `uv`가 필요합니다. Wayland 백그라운드 복사에는 `wl-copy`가 필요합니다. 표준 데스크톱에 구성 요소가 없다면 배포판의 `python3-gi`, `gir1.2-gtk-4.0`, `gir1.2-adw-1`, `pipewire-bin`, `wl-clipboard`를 확인하세요. 관리자 권한은 사용하지 않습니다.
@@ -43,6 +45,18 @@ Ubuntu 26.04 x86-64, GNOME Wayland에서 검증했습니다. 시스템 Python 3.
 [Google FLEURS 한국어 시험 자료](https://huggingface.co/datasets/google/fleurs/tree/main/data/ko_kr) 중 앞 32개를 설정 비교에 쓰고 나머지 350개로 확인했습니다. Ubuntu 26.04, RTX 4060에서 Turbo 모델을 준비한 뒤 약 73분 분량을 처리했습니다. 한국어 고정, 명령 프롬프트 미사용, 타임스탬프 없는 마이크 설정에서 파일당 중앙값 0.257초, 문자 오류율 4.77%였습니다. 공백과 문장부호를 제외하고 정규화한 정답 16,146자에 대한 편집 거리입니다. 입력 장치의 지연과 녹음 시간, 화면 표시 시간은 포함하지 않습니다. 일상 대화나 소음 환경에서 실제 결과는 달라집니다. 시험 자료는 포함하지 않습니다.
 
 오디오를 임시 WAV로 저장하지 않습니다. 전역키 등록은 설정에서 켜는 경우에만 GNOME에 추가하며, 기존 키가 겹치면 등록을 거부합니다. 단축키를 끄려면 설정에서 같은 항목을 끄세요. 자동 복사, 전체 자동 입력, 상시 청취는 기본으로 동작하지 않습니다. Windows용 AutoHotkey와 Win32 제어, 음성 명령 실행은 Ubuntu 버전에서 사용하지 않습니다.
+
+## 개발 및 검증
+
+`voicepad_linux/session.py`에서 녹음과 전사를 시작하거나 종료하고, `protocol.py`에서 인식 프로세스와 주고받는 메시지의 형식과 음성 길이를 확인합니다. `editor.py`의 본문 편집과 `documents.py`의 파일 저장은 독립적입니다. `devices.py`는 선택한 입력 장치를 찾고, `settings.py`와 `dialogs.py`는 설정과 파일 선택 창을 담당합니다.
+
+~~~bash
+python3 -m unittest tests.test_linux tests.test_linux_boundaries -v
+# GTK 화면과 임시 세션 버스를 준비한 경우
+VOICEPAD_GTK_TEST=1 /usr/bin/python3 -m unittest tests.test_linux_gui -v
+~~~
+
+테스트에서 만들어진 음성 조각과 가짜 장치 목록으로 중단·재시도·원본 보호를 확인합니다. GTK 테스트는 실제 마이크나 시스템 단축키를 변경하지 않습니다.
 
 ## 제거
 

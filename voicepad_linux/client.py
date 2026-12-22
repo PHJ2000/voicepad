@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import threading
 from collections import deque
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from pathlib import Path
 
-from .core import ROOT, Clip, Preferences, model_dir
+from .core import ROOT, model_dir
+from .protocol import Request, WorkerProblem, receive_ready, receive_result
 
 
 def python_path() -> Path:
@@ -42,10 +42,6 @@ def worker_env() -> dict[str, str]:
     return env
 
 
-class WorkerProblem(Exception):
-    pass
-
-
 def close_process(proc):
     if not proc:
         return
@@ -60,29 +56,6 @@ def close_process(proc):
     for stream in (proc.stdin, proc.stdout):
         with suppress(OSError):
             stream.close()
-
-
-def receive(proc):
-    line = proc.stdout.readline(32 * 1024 * 1024)
-    if not line or not line.endswith(b"\n"):
-        raise WorkerProblem
-    data = json.loads(line)
-    if not isinstance(data, dict) or data.get("event") in (None, "crash"):
-        raise WorkerProblem
-    return data
-
-
-@dataclass
-class Request:
-    token: int
-    prefs: Preferences
-    op: str
-    clip: Clip | None = None
-    path: str = ""
-
-    @property
-    def draft(self):
-        return bool(self.clip and self.clip.draft)
 
 
 class Client:
@@ -164,10 +137,7 @@ class Client:
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
                 )
-            data = receive(proc)
-            if data.get("event") != "ready":
-                raise WorkerProblem
-            self.status = data
+            self.status = receive_ready(proc.stdout, prefs.profile)
             self.signature = sig
             self.status["fallback"] = cpu_only and prefs.device == "auto"
         self.emit(task, "ready", self.status)
@@ -197,26 +167,12 @@ class Client:
                 self._setup(task, retry_cpu)
                 if task.op == "warm" or self._stale(task):
                     return
-                audio = task.clip.audio if task.clip else b""
-                header = {
-                    "op": task.op,
-                    "language": task.prefs.language,
-                    "words": task.prefs.words,
-                    "size": len(audio),
-                    "draft": task.draft,
-                    "path": task.path,
-                }
-                self.proc.stdin.write(json.dumps(header).encode("ascii") + b"\n")
-                if audio:
-                    self.proc.stdin.write(audio)
-                self.proc.stdin.flush()
+                task.send(self.proc.stdin)
                 while True:
-                    data = receive(self.proc)
+                    data = receive_result(self.proc.stdout, task.op)
                     if self._stale(task):
                         return
                     event = data["event"]
-                    if event not in ("complete", "error", "progress"):
-                        raise WorkerProblem
                     self.emit(task, event, data)
                     if event != "progress":
                         return

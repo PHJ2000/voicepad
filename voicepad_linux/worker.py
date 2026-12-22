@@ -10,6 +10,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from .core import LANGUAGES, PROFILES, RATE, model_dir
+from .protocol import read_request
 
 
 def emit(kind: str, **values):
@@ -107,21 +108,15 @@ def serve():
         "ready", profile=profile, device=opts["device"], precision=opts["compute_type"]
     )
     pipe = sys.stdin.buffer
-    while header := pipe.readline(32_768):
-        job = json.loads(header)
+    while packet := read_request(pipe):
+        job, pcm = packet
+        del packet
         start = time.perf_counter()
         try:
             if job["op"] == "pcm":
-                size = job["size"]
-                if not 0 <= size <= RATE * 60:
-                    raise ValueError("음성이 너무 깁니다.")
-                pcm = pipe.read(size)
-                if len(pcm) != size:
-                    return
                 text = dictate(
                     engine, pcm, job["language"], draft=job["draft"], words=job["words"]
                 )
-                del pcm
                 emit("complete", text=text, latency=time.perf_counter() - start)
                 del text
             elif job["op"] == "file":
@@ -153,7 +148,7 @@ def serve():
                 text="음성을 찾지 못했어요. 오디오 형식과 선택한 언어를 확인하세요.",
             )
         finally:
-            del job, header
+            del job, pcm
 
 
 if __name__ == "__main__":
