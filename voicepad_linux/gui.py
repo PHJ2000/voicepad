@@ -537,11 +537,16 @@ class Desk(Adw.ApplicationWindow):
         elif event == "file":
             raw, path, latency = args
             self.accept_file(tuple(Cue(**c) for c in raw), path, latency)
+        elif event == "recovered":
+            text, problem = args
+            self.accept_recording(text)
+            self.warn(f"{problem} 인식이 끝난 부분만 복구했어요.")
+            self.info.set_text(f"{len(text):,}자 추가 · 본문을 확인한 뒤 직접 복사하세요.")
+            if not self.is_active():
+                self.present()
         elif event == "text":
             text, duration, latency, reason, auto = args
-            self.append_text(text)
-            self.last_text = text
-            self.last_btn.set_visible(True)
+            self.accept_recording(text)
             self.info.set_text(
                 f"녹음 {duration:.1f}초   ·   종료 후 {latency:.2f}초   ·   {len(text):,}자 추가"
             )
@@ -553,6 +558,11 @@ class Desk(Adw.ApplicationWindow):
                 self.copy(text, automatic=True)
             elif not self.is_active():
                 self.present()
+
+    def accept_recording(self, text):
+        self.append_text(text)
+        self.last_text = text
+        self.last_btn.set_visible(True)
 
     def accept_file(self, cues, path, latency):
         self.cues, self.caption_file = cues, path

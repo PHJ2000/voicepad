@@ -84,6 +84,15 @@ class Session:
             self._state("idle")
         self.remote = False
 
+    def _interrupt(self, message):
+        # Final chunks have no other owner. Snapshot before invalidating this take.
+        text = " ".join(self.pieces).strip()
+        self.cancel()
+        if text:
+            self.notify("recovered", text, message)
+        else:
+            self.notify("error", message)
+
     def close(self):
         self.closed = True
         self.cancel()
@@ -97,8 +106,7 @@ class Session:
         elif kind == "level" and self.state == "recording":
             self.notify(kind, *args)
         elif kind == "input_error":
-            self.cancel()
-            self.notify("error", args[0])
+            self._interrupt(args[0])
         elif kind == "audio":
             clip = args[0]
             if not clip.draft or self.state == "recording":
@@ -128,8 +136,7 @@ class Session:
                 return
             if job.op == "warm":
                 self.notify("engine", "failed", {})
-            self.cancel()
-            self.notify("error", data["text"])
+            self._interrupt(data["text"])
         elif event == "complete" and job.op == "file":
             self._state("idle")
             self.notify("file", data["cues"], Path(job.path), data["latency"])

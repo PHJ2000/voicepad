@@ -13,6 +13,7 @@ from voicepad_linux.capture import command
 from voicepad_linux.client import Request, close_process
 from voicepad_linux.core import (
     FRAME_BYTES,
+    RATE,
     Clip,
     Phrases,
     Preferences,
@@ -188,6 +189,55 @@ class SessionTests(unittest.TestCase):
         self.result("늦은 문장")
         self.finish()
         self.assertEqual(self.out[-1], ("error", "장치 오류"))
+
+    def test_tail_failure_recovers_only_committed_words_once(self):
+        self.result("첫 구간")
+        self.result("두 번째")
+        self.result("임시 문장", draft=True)
+        self.s.toggle()
+        self.cb("finished", "stop", 32 * RATE, 0.44)
+        self.s._result(self.f, "error", {"text": "인식 실패"})
+        self.s._result(self.f, "error", {"text": "늦은 오류"})
+        self.result("늦은 문장")
+        self.s._result(Request(self.i, self.p, "barrier"), "barrier", {})
+
+        self.assertEqual(self.s.state, "idle")
+        self.assertFalse(self.s.remote)
+        self.assertEqual(
+            [x for x in self.out if x[0] in ("text", "recovered", "error")],
+            [("recovered", "첫 구간 두 번째", "인식 실패")],
+        )
+        self.s.toggle()
+        self.i = self.s.token
+        self.cb = self.Recorder.call_args.args[2]
+        self.cb("started")
+        self.result("다음 녹음")
+        self.finish()
+        self.assertEqual(self.out[-1][1], "다음 녹음")
+        self.assertTrue(self.out[-1][-1])
+
+    def test_input_error_preserves_committed_but_not_preview(self):
+        self.result("기록할 부분")
+        self.result("미완성", draft=True)
+        self.cb("input_error", "장치 오류")
+        self.finish()
+        self.Recorder.return_value.finish.assert_called_once_with(cancel=True)
+        self.assertEqual(self.out[-1], ("recovered", "기록할 부분", "장치 오류"))
+        self.assertNotIn("text", [o[0] for o in self.out])
+
+    def test_preview_alone_cannot_be_recovered(self):
+        self.result("임시 내용", draft=True)
+        self.s._result(self.f, "error", {"text": "실패"})
+        self.assertEqual(self.out[-1], ("error", "실패"))
+        self.assertNotIn("recovered", [o[0] for o in self.out])
+
+    def test_user_cancel_discards_even_committed_words(self):
+        self.result("지울 문장")
+        self.s.cancel()
+        self.cb("input_error", "늦은 오류")
+        self.s._result(self.f, "error", {"text": "실패"})
+        self.finish()
+        self.assertFalse(any(x[0] in ("recovered", "text", "error") for x in self.out))
 
     def test_stop_while_starting(self):
         self.s.cancel()
