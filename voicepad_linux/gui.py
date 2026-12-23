@@ -22,6 +22,7 @@ from .core import (
     KEY_LABEL,
     LANGUAGES,
     LIMIT,
+    PREVIEW,
     PROFILES,
     Preferences,
     installed_models,
@@ -70,8 +71,9 @@ def dropdown(values):
     factory = Gtk.SignalListItemFactory()
 
     def setup(_, item):
-        l = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END, max_width_chars=30)
-        item.set_child(l)
+        item.set_child(
+            Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END, max_width_chars=30)
+        )
 
     def bind(_, item):
         text = item.get_item().get_string()
@@ -127,7 +129,10 @@ class Desk(Adw.ApplicationWindow):
         self.overlay.set_child(toolbar)
         header = Adw.HeaderBar()
         header.set_title_widget(
-            Adw.WindowTitle(title="Voicepad", subtitle="로컬 받아쓰기")
+            Adw.WindowTitle(
+                title="Voicepad",
+                subtitle="미리 실행 · 설정 별도 보관" if PREVIEW else "로컬 받아쓰기",
+            )
         )
         self.file_btn = button(
             "document-open-symbolic",

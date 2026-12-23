@@ -1,6 +1,10 @@
 #!/bin/sh
 set -eu
 app=$(dirname "$(readlink -f "$0")")
+if [ "${1:-}" = --preview ]; then
+    export VOICEPAD_PREVIEW=1
+    shift
+fi
 export PYTHONDONTWRITEBYTECODE=1
 export VOICEPAD_APP_ROOT="$app"
 exec /usr/bin/python3 -E -s -B -c 'import os,sys; sys.path[0]=os.environ["VOICEPAD_APP_ROOT"];from voicepad_linux.__main__ import main;sys.exit(main())' "$@"

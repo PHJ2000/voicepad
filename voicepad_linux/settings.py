@@ -11,7 +11,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk
 
 from . import shortcut
-from .core import DEVICES, KEY_LABEL, PROFILES, ROOT, Preferences
+from .core import DEVICES, KEY_LABEL, PREVIEW, PROFILES, ROOT, Preferences
 
 
 def show_settings(parent, p: Preferences, models, *, persist, update_keys, warm):
@@ -76,7 +76,12 @@ def show_settings(parent, p: Preferences, models, *, persist, update_keys, warm)
     page.add(group)
     key = Adw.SwitchRow(
         title="전역 단축키",
-        subtitle=KEY_LABEL + "   ·   이 앱 안에서는 F8",
+        subtitle=(
+            "미리 실행 중에는 이 창에서 F8을 사용하세요."
+            if PREVIEW
+            else KEY_LABEL + "   ·   이 앱 안에서는 F8"
+        ),
+        sensitive=not PREVIEW,
         active=shortcut.active(),
     )
     group.add(key)

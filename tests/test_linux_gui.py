@@ -34,6 +34,15 @@ class DeskTests(unittest.TestCase):
         self.desk.session.state = "idle"
         self.addCleanup(self.desk.destroy)
 
+    def test_preview_does_not_read_or_register_the_installed_shortcut(self):
+        from voicepad_linux import shortcut
+
+        with patch.object(shortcut, "PREVIEW", True):
+            self.assertFalse(shortcut.active())
+            for enabled in (True, False):
+                with self.assertRaisesRegex(RuntimeError, "미리 실행"):
+                    shortcut.set_enabled(enabled)
+
     def test_recovered_recording_appends_once_without_copy(self):
         desk = self.desk
         desk.append_text("기존 본문")

@@ -34,10 +34,10 @@ CSS = b"""
 
 
 def label(text, cls=None, *, expand=False, wrap=False):
-    l = Gtk.Label(label=text, xalign=0, hexpand=expand, wrap=wrap)
+    widget = Gtk.Label(label=text, xalign=0, hexpand=expand, wrap=wrap)
     if cls:
-        l.add_css_class(cls)
-    return l
+        widget.add_css_class(cls)
+    return widget
 
 
 def box(*children, gap=10, column=False, **props):

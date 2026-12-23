@@ -4,7 +4,7 @@ import os
 import sys
 
 from .client import python_path, worker_env
-from .core import APP_ID, ROOT, Preferences, installed_models, model_dir
+from .core import APP_ID, PREVIEW, ROOT, Preferences, installed_models, model_dir
 
 
 def doctor():
@@ -52,11 +52,17 @@ def main():
     args = sys.argv[1:]
     if args in (["--help"], ["-h"]):
         print(
-            "voicepad [--toggle | --cancel | --studio | --doctor | --transcribe-file FILE ...]"
+            "voicepad [--preview] [--toggle | --cancel | --studio | --doctor | --transcribe-file FILE ...]"
         )
         return 0
     if args == ["--doctor"]:
         return doctor()
+    if PREVIEW and not python_path().is_file():
+        print(
+            "미리 실행하려면 설치된 Voicepad 인식 환경이 필요해요. UBUNTU.md를 확인하세요.",
+            file=sys.stderr,
+        )
+        return 1
     if args == ["--studio"] or "--transcribe-file" in args:
         if not python_path().is_file():
             print("음성 인식 환경이 없어요.", file=sys.stderr)

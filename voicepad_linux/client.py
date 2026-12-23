@@ -11,13 +11,14 @@ from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 
-from .core import ROOT, model_dir
+from .core import PREVIEW, ROOT, installation, model_dir
 from .protocol import Request, WorkerProblem, receive_ready, receive_result
 
 
 def python_path() -> Path:
+    base = installation() if PREVIEW else ROOT
     return Path(
-        os.environ.get("VOICEPAD_PYTHON") or ROOT / ".venv/bin/python"
+        os.environ.get("VOICEPAD_PYTHON") or base / ".venv/bin/python"
     ).absolute()
 
 

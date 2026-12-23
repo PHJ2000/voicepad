@@ -6,7 +6,7 @@ import shlex
 
 from gi.repository import Gio
 
-from .core import ROOT, SHORTCUT
+from .core import PREVIEW, ROOT, SHORTCUT
 
 MANAGER = "org.gnome.settings-daemon.plugins.media-keys"
 CUSTOM = MANAGER + ".custom-keybinding"
@@ -19,6 +19,8 @@ COMMAND = shlex.join([str(ROOT / "voicepad"), "--toggle"])
 
 
 def _open():
+    if PREVIEW:
+        raise RuntimeError("미리 실행 중에는 전역 단축키를 변경할 수 없어요.")
     schemas = Gio.SettingsSchemaSource.get_default()
     if not all(schemas.lookup(k, True) for k in (MANAGER, CUSTOM)):
         raise RuntimeError("GNOME 사용자 단축키를 사용할 수 없어요.")

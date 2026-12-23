@@ -26,25 +26,27 @@ PROFILES = {
     "large-v3": "정밀 · Large",
 }
 DEVICES = {"auto": "자동 선택", "cpu": "CPU 전용"}
-APP_ID = "io.github.PHJ2000.Voicepad"
+PREVIEW = os.environ.get("VOICEPAD_PREVIEW") == "1"
+APP_ID = "io.github.PHJ2000.Voicepad" + (".Preview" if PREVIEW else "")
 SHORTCUT = "<Control><Alt>v"
 KEY_LABEL = "Ctrl + Alt + V"
 
 
 def config_file() -> Path:
     base = Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config")
-    return base / "voicepad" / "ubuntu.json"
+    return base / "voicepad" / ("preview.json" if PREVIEW else "ubuntu.json")
+
+
+def installation() -> Path:
+    base = Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local/share")
+    return base / "voicepad"
 
 
 def model_dir() -> Path:
     custom = os.environ.get("VOICEPAD_MODELS")
     if custom:
         return Path(custom).absolute()
-    return (
-        Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local/share")
-        / "voicepad"
-        / "models"
-    )
+    return installation() / "models"
 
 
 def installed_models() -> list[str]:
