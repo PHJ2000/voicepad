@@ -466,6 +466,20 @@ class DeskTests(unittest.TestCase):
         desk.on_session("level", 3.1, 0.0, 0.0)
         self.assertIn("거의 없어요", desk.info.get_text())
 
+    def test_quiet_input_hint_respects_setting_without_hiding_a_muted_mic(self):
+        desk = self.desk
+        for enabled in (False, True):
+            desk.prefs.boost = enabled
+            desk.on_session("state", "starting")
+            desk.on_session("state", "recording")
+            desk.on_session("level", 3.2, 0.0, 0.0)
+            self.assertIn("음소거", desk.info.get_text())
+            desk.on_session("level", 3.3, 0.0002, 0.0007)
+            self.assertIn("켜져" if enabled else "켜 보세요", desk.info.get_text())
+            desk.on_session("level", 3.5, 0.07, 0.5)
+            self.assertEqual(desk.info.get_text(), desk.recording.normal)
+            desk.on_session("state", "idle")
+
     def test_level_samples_only_update_clock_and_hint_when_they_change(self):
         desk = self.desk
         desk.on_session("state", "starting")

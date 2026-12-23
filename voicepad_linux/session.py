@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .capture import Recorder
 from .client import Client
-from .core import RATE, Preferences, installed_models
+from .core import BOOST_FLOOR, BOOST_LIMIT, RATE, Preferences, installed_models
 from .protocol import Request
 
 
@@ -71,6 +71,7 @@ class Session:
                 selected or self.active.source,
                 self.active.live,
                 lambda *args: self.dispatch(self._capture, token, *args),
+                boost=self.active.boost,
             )
 
     def file(self, path: Path):
@@ -180,6 +181,10 @@ class Session:
             return "녹음이 너무 짧아요. F8로 시작하고 다 말한 뒤 다시 눌러 주세요."
         if self.reason == "disconnected":
             return "마이크 연결이 끊겼어요. 장치를 확인하세요."
+        if BOOST_FLOOR <= self.peak < BOOST_LIMIT and not self.active.boost:
+            return (
+                "입력음이 작아요. 설정에서 ‘작은 목소리 보정’을 켜고 다시 말해 보세요."
+            )
         if self.peak < 0.002:
             return "입력음이 작아요. 마이크와 음소거 상태를 확인하세요."
         return "말소리를 찾지 못했어요. 입력 장치와 언어를 확인하세요."

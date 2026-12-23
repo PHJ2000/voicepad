@@ -67,6 +67,12 @@ def show_settings(
         "녹음 중 미리 보기",
         "중간 결과는 바뀔 수 있어요. 녹음을 마치면 본문에 한 번만 추가합니다.",
     )
+    switch(
+        group,
+        "boost",
+        "작은 목소리 보정",
+        "작은 마이크 입력을 키워요. 주변 소리도 함께 커질 수 있어요.",
+    )
     words = Adw.EntryRow(title="자주 쓰는 단어 · 쉼표로 구분")
     words.set_text(p.words)
     words.set_max_length(180)

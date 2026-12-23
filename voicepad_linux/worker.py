@@ -9,7 +9,7 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
-from .core import LANGUAGES, PROFILES, RATE, model_dir
+from .core import BOOST_FLOOR, BOOST_LIMIT, LANGUAGES, PROFILES, RATE, model_dir
 from .protocol import read_request
 
 
@@ -51,7 +51,7 @@ def open_engine(profile, device):
     return WhisperModel(str(path), **options), options
 
 
-def dictate(engine, pcm: bytes, language: str, *, draft=False, words=""):
+def dictate(engine, pcm: bytes, language: str, *, draft=False, words="", boost=False):
     import numpy as np
 
     if language not in LANGUAGES or len(pcm) % 2:
@@ -59,8 +59,17 @@ def dictate(engine, pcm: bytes, language: str, *, draft=False, words=""):
     if len(pcm) < RATE // 3:
         return ""
     samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
-    if np.max(np.abs(samples)) < 0.0006:
+    peak = np.max(np.abs(samples))
+    if peak < (BOOST_FLOOR if boost else 0.0006):
         return ""
+    if boost and peak < BOOST_LIMIT:
+        # One gain per clip preserves dynamics across breaths. Suppress a
+        # constant device offset before applying the bounded gain and VAD.
+        samples -= samples.mean()
+        peak = np.max(np.abs(samples))
+        if peak < BOOST_FLOOR:
+            return ""
+        samples *= min(128, 0.2 / peak)
     # A preview is intentionally inexpensive. It is never appended to the final text.
     options = {
         "language": None if language == "auto" else language,
@@ -115,7 +124,12 @@ def serve():
         try:
             if job["op"] == "pcm":
                 text = dictate(
-                    engine, pcm, job["language"], draft=job["draft"], words=job["words"]
+                    engine,
+                    pcm,
+                    job["language"],
+                    draft=job["draft"],
+                    words=job["words"],
+                    boost=job.get("boost", False),
                 )
                 emit("complete", text=text, latency=time.perf_counter() - start)
                 del text

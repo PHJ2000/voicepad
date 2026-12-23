@@ -68,9 +68,9 @@ def command(source: Source) -> list[str]:
 
 
 class Recorder:
-    def __init__(self, source: str, live: bool, emit: Callable):
+    def __init__(self, source: str, live: bool, emit: Callable, *, boost: bool = False):
         self.source, self.emit = source, emit
-        self.phrases = Phrases(live)
+        self.phrases = Phrases(live, boost=boost)
         self.stop = threading.Event()
         self.discard = threading.Event()
         self.thread = threading.Thread(target=self._run, daemon=True, name="pipewire")

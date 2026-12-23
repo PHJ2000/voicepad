@@ -397,7 +397,7 @@ class Desk(Adw.ApplicationWindow):
             if self.engine.get_text() != title:
                 self.engine.set_text(title)
         elif event == "level":
-            hint = self.recording.level(*args)
+            hint = self.recording.level(*args, boost=self.prefs.boost)
             if hint:
                 self.info.set_text(hint)
         elif event == "draft":

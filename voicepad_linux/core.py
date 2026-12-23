@@ -19,6 +19,8 @@ RATE = 16_000
 FRAME_MS = 20
 FRAME_BYTES = RATE * FRAME_MS // 1000 * 2
 LIMIT = 600
+BOOST_LIMIT = 0.004
+BOOST_FLOOR = 8 / 32768  # Signed 16-bit peak, well above digital silence.
 LANGUAGES = {"ko": "한국어", "auto": "자동 감지", "en": "English", "ja": "日本語"}
 PROFILES = {
     "turbo": "균형 · Turbo",
@@ -72,6 +74,7 @@ class Preferences:
     words: str = ""
     corrections_enabled: bool = True
     corrections: Rules = field(default=(), repr=False)
+    boost: bool = False
 
     @classmethod
     def load(cls) -> Preferences:
@@ -90,7 +93,7 @@ class Preferences:
             value = raw.get(key)
             if isinstance(value, str) and value in choices:
                 setattr(prefs, key, value)
-        for key in ("live", "auto_copy", "corrections_enabled", "keep_draft"):
+        for key in ("live", "auto_copy", "corrections_enabled", "keep_draft", "boost"):
             if isinstance(raw.get(key), bool):
                 setattr(prefs, key, raw[key])
         for key, limit in (("source", 512), ("words", 180)):
@@ -189,8 +192,12 @@ class Clip:
 class Phrases:
     """Retain every sample exactly once in committed chunks. Drafts never commit."""
 
-    def __init__(self, live: bool = True):
+    def __init__(self, live: bool = True, *, boost: bool = False):
         self.live = live
+        # The worker adjusts whole clips after capture. A fixed floor would
+        # cut quiet speech mid-word every four seconds and suppress previews.
+        self.silence_floor = BOOST_FLOOR / 8 if boost else 0.0015
+        self.preview_floor = BOOST_FLOOR / 2 if boost else 0.002
         self.data = bytearray()
         self.scores: list[float] = []
         self.offset = 0
@@ -215,7 +222,7 @@ class Phrases:
         count = len(self.scores)
         self.peak = max(self.peak * 0.994, rms)
         self.noise = min(0.008, self.noise * 0.985 + min(self.noise * 2, rms) * 0.015)
-        gate = max(0.0015, min(self.noise * 1.8, self.peak * 0.12))
+        gate = max(self.silence_floor, min(self.noise * 1.8, self.peak * 0.12))
         self.quiet = self.quiet + 1 if rms < gate else 0
         if count >= 200 and self.quiet >= 33:
             return self._take(len(self.data))
@@ -226,7 +233,11 @@ class Phrases:
                 key=lambda i: sum(self.scores[i - 3 : i + 3]),
             )
             return self._take(cut * FRAME_BYTES)
-        if self.live and count - self.last_preview >= 140 and self.peak > 0.002:
+        if (
+            self.live
+            and count - self.last_preview >= 140
+            and self.peak > self.preview_floor
+        ):
             self.last_preview = count
             return Clip(self.offset, bytes(self.data), True)
         return None

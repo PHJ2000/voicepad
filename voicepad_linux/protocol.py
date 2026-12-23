@@ -37,6 +37,7 @@ class Request:
             "words": self.prefs.words,
             "size": len(audio),
             "draft": self.draft,
+            "boost": self.op == "pcm" and self.prefs.boost,
             "path": self.path,
         }
         validate_header(header)
@@ -61,6 +62,7 @@ def validate_header(header: dict) -> None:
         or not isinstance(header.get("words"), str)
         or not isinstance(header.get("path"), str)
         or not isinstance(header.get("draft"), bool)
+        or not isinstance(header.get("boost", False), bool)
     ):
         raise WorkerProblem
 
