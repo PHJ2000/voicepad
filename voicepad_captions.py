@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from voicepad_storage import write_text
+from voicepad_storage import same_source, write_text
 
 VERSION = "voicepad.captions/1"
 FORMATS = ("txt", "srt", "vtt", "json")
@@ -140,10 +140,7 @@ def export(
     source: Path | None = None,
     overwrite=False,
 ):
-    if source and (
-        source.resolve() == target.resolve()
-        or (source.exists() and target.exists() and target.samefile(source))
-    ):
+    if same_source(source, target):
         raise ValueError("원본을 덮어쓸 수 없습니다.")
     if target.suffix.lower() != f".{kind}":
         raise ValueError(f"파일 이름이 .{kind}로 끝나야 합니다.")

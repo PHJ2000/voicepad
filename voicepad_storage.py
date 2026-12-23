@@ -7,6 +7,15 @@ import tempfile
 from pathlib import Path
 
 
+def same_source(source: Path | None, target: Path) -> bool:
+    """Protect the input through equivalent paths, symlinks and hard links."""
+    if source is None:
+        return False
+    if source.resolve() == target.resolve():
+        return True
+    return source.exists() and target.exists() and source.samefile(target)
+
+
 def write_text(path: Path, content: str, *, overwrite: bool = False) -> None:
     # Keep the temporary file on the same volume. Never follow a destination symlink.
     if path.is_symlink() or (not overwrite and path.exists()):

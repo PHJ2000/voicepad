@@ -68,23 +68,38 @@ class ExportTests(unittest.TestCase):
         SaveRequest("txt", self.source, text="직접 수정한 글\n").write(file)
         self.assertEqual(file.read_bytes(), "직접 수정한 글\n".encode())
 
-    @unittest.skipUnless(os.name == "posix", "POSIX links")
-    def test_protect_original_bad_suffix_and_links(self):
+    def test_same_path_and_bad_suffix_preserve_original(self):
         original = self.source.read_bytes()
-        hard = self.folder / "원본 링크.txt"
-        hard.hardlink_to(self.source)
-        link = self.folder / "별명.srt"
-        link.symlink_to(self.source)
-        for kind, file in (
-            ("json", self.source),
-            ("txt", hard),
-            ("srt", link),
-            ("txt", self.source),
-        ):
-            with self.assertRaises((OSError, ValueError)):
-                SaveRequest(kind, self.source, text="교체", cues=self.cues).write(file)
-            self.assertEqual(file.read_bytes(), original)
+        for kind, error in (("json", "원본"), ("txt", "파일 이름")):
+            with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, error):
+                SaveRequest(kind, self.source, text="교체", cues=self.cues).write(
+                    self.source
+                )
             self.assertEqual(self.source.read_bytes(), original)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX links")
+    def test_text_and_captions_reject_both_link_types(self):
+        original = self.source.read_bytes()
+        for kind in ("txt", "srt", "vtt", "json"):
+            for method in ("hardlink_to", "symlink_to"):
+                with self.subTest(kind=kind, method=method):
+                    alias = self.folder / f"별명_{method}.{kind}"
+                    getattr(alias, method)(self.source)
+                    request = SaveRequest(
+                        kind, self.source, text="교체", cues=self.cues
+                    )
+                    with self.assertRaisesRegex(ValueError, "원본"):
+                        request.write(alias)
+                    self.assertTrue(alias.samefile(self.source))
+                    self.assertEqual(self.source.read_bytes(), original)
+
+    def test_unrelated_file_with_identical_bytes_can_be_replaced(self):
+        original = self.source.read_bytes()
+        destination = self.folder / "사본.txt"
+        destination.write_bytes(original)
+        SaveRequest("txt", self.source, text="수정본").write(destination)
+        self.assertEqual(destination.read_text(encoding="utf-8"), "수정본")
+        self.assertEqual(self.source.read_bytes(), original)
 
 
 def message(**fields):
