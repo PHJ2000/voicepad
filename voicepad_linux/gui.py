@@ -28,10 +28,11 @@ from .core import (
     installed_models,
 )
 from .devices import InputMenu, input_warning
-from .dialogs import LocalFiles, choose_caption_format
+from .dialogs import LocalFiles, ask_close, ask_restore, choose_caption_format
 from .dictionary import correct
 from .documents import SaveRequest
 from .editor import TranscriptEditor
+from .recovery import Recovery
 from .session import Session
 from .settings import show_settings
 from .visuals import CSS, Waveform, box, button, label, margin
@@ -110,11 +111,55 @@ class Desk(Adw.ApplicationWindow):
         self.last_text = self.original = ""
         self.caption_file = self.cues = None
         self._build()
+        self.recovery = Recovery(self.editor, dispatch, self.warn)
         self.connect("close-request", self.close_request)
         self.loading = False
         self.refresh()
         self.session.warm()
         self.connect("notify::is-active", self._focus_changed)
+        if self.prefs.keep_draft:
+            self.info.set_text(
+                "미저장 본문을 이 PC에 평문으로 보관합니다. 녹음은 저장하지 않아요."
+            )
+            saved = self.recovery.start(startup=True)
+            if saved:
+                self._ask_restore(saved)
+
+    def _ask_restore(self, saved):
+        def reply(_, response):
+            if response == "later":
+                self.shutdown()
+                self.destroy()
+                return
+            self.recovery.pending = False
+            if response == "restore":
+                self.append_text(saved)
+                self.info.set_text("임시본을 복원했어요. Ctrl+S로 본문을 저장하세요.")
+            else:
+                self.recovery.flush(keep=False)
+
+        self.present()
+        ask_restore(self, len(saved), reply)
+
+    def set_draft(self, enabled):
+        if enabled and self.recovery.start() is None:
+            return False
+        self.prefs.keep_draft = enabled
+        if not self.persist():
+            self.prefs.keep_draft = not enabled
+            if enabled:
+                self.recovery.stop()
+            self.warn("설정을 저장하지 못해 임시본 설정을 변경하지 않았어요.")
+            return False
+        if enabled:
+            if self.changed:
+                self.recovery.changed()
+            self.info.set_text(
+                "미저장 본문을 이 PC에 평문으로 보관합니다. 녹음은 저장하지 않아요."
+            )
+            return True
+        self.info.set_text("이 PC에서 처리하며 녹음과 본문은 자동 저장하지 않아요.")
+        return self.recovery.stop(discard=True)
 
     def _focus_changed(self, *_):
         if self.is_active() and not self.closed:
@@ -168,7 +213,7 @@ class Desk(Adw.ApplicationWindow):
         self.engine = label(
             "모델 준비 중" if installed_models() else "모델 없음", "vp-engine"
         )
-        self.input = accessible(dropdown([]), "입력 마이크")
+        self.input = accessible(dropdown(["입력 장치 확인 중…"]), "입력 마이크")
         self.input.set_hexpand(True)
         self.input.connect("notify::selected", self.on_source)
         self.rescan = button(
@@ -268,6 +313,7 @@ class Desk(Adw.ApplicationWindow):
     def persist(self):
         try:
             self.prefs.save()
+            return True
         except OSError:
             message = "설정을 저장하지 못했어요. 이번 실행에만 적용합니다."
             dialog = self.get_visible_dialog()
@@ -275,6 +321,7 @@ class Desk(Adw.ApplicationWindow):
                 dialog.add_toast(Adw.Toast(title=message))
             else:
                 self.notice(message)
+            return False
 
     def refresh(self):
         if self.refreshing:
@@ -334,7 +381,7 @@ class Desk(Adw.ApplicationWindow):
             self.persist()
 
     def toggle(self, remote=False):
-        if self.asking or self.get_visible_dialog():
+        if self.recovery.pending or self.asking or self.get_visible_dialog():
             self.present()
             return
         if self.session.state in ("file", "finishing"):
@@ -521,6 +568,7 @@ class Desk(Adw.ApplicationWindow):
 
     def clear_text(self):
         self.editor.clear_text()
+        self.recovery.flush(keep=False)
         self.original_btn.set_visible(False)
         self.cues = self.caption_file = None
         self.last_text = self.original = ""
@@ -621,6 +669,8 @@ class Desk(Adw.ApplicationWindow):
             if kind == "txt" and not self.editor.mark_saved(at):
                 self.notice("저장 창을 연 뒤 추가된 글은 한 번 더 저장하세요.")
             else:
+                if kind == "txt":
+                    self.recovery.flush(keep=False)
                 self.notice("저장했어요.")
 
         self.files.choose(self, save, self.warn, kind=kind)
@@ -635,6 +685,7 @@ class Desk(Adw.ApplicationWindow):
             persist=self.persist,
             update_keys=self.update_keys,
             warm=self.session.warm,
+            set_draft=self.set_draft,
         )
 
     def close_request(self, *_):
@@ -646,28 +697,24 @@ class Desk(Adw.ApplicationWindow):
         if not self.changed and self.session.state == "idle":
             self.shutdown()
             return False
-        confirm = Adw.AlertDialog(
-            heading="Voicepad를 닫을까요?",
-            body="진행 중인 녹음과 저장하지 않은 본문은 사라집니다.",
-        )
-        confirm.add_response("cancel", "계속 사용")
-        confirm.add_response("quit", "닫기")
-        confirm.set_response_appearance("quit", Adw.ResponseAppearance.DESTRUCTIVE)
-        confirm.set_close_response("cancel")
-        confirm.set_default_response("cancel")
+        keep = self.changed and self.recovery.store is not None
 
         def reply(_, response):
-            if response == "quit":
+            if response in ("quit", "keep"):
+                if self.recovery.store and not self.recovery.flush(
+                    keep=response == "keep" and self.changed
+                ):
+                    return
                 self.shutdown()
                 self.destroy()
 
-        confirm.connect("response", reply)
-        confirm.present(self)
+        ask_close(self, keep, reply)
         return True
 
     def shutdown(self):
         if not self.closed:
             self.closed = True
+            self.recovery.stop()
             self.files.close()
             self.session.close()
             self.get_application().withdraw_notification("voicepad-state")

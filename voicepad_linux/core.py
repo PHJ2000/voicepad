@@ -68,6 +68,7 @@ class Preferences:
     source: str = ""
     auto_copy: bool = False
     live: bool = True
+    keep_draft: bool = False
     words: str = ""
     corrections_enabled: bool = True
     corrections: Rules = field(default=(), repr=False)
@@ -89,7 +90,7 @@ class Preferences:
             value = raw.get(key)
             if isinstance(value, str) and value in choices:
                 setattr(prefs, key, value)
-        for key in ("live", "auto_copy", "corrections_enabled"):
+        for key in ("live", "auto_copy", "corrections_enabled", "keep_draft"):
             if isinstance(raw.get(key), bool):
                 setattr(prefs, key, raw[key])
         for key, limit in (("source", 512), ("words", 180)):

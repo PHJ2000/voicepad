@@ -74,3 +74,38 @@ def choose_caption_format(parent, selected):
         "response", lambda _, reply: selected(reply) if reply != "cancel" else None
     )
     dialog.present(parent)
+
+
+def ask_restore(parent, size, reply):
+    confirm = Adw.AlertDialog(
+        heading="이전 본문을 이어 쓸까요?",
+        body=f"이 PC에 미저장 본문 {size:,}자가 있어요. 이어 써도 클립보드나 다른 앱으로 보내지 않습니다.",
+    )
+    confirm.add_response("later", "나중에 · 앱 닫기")
+    confirm.add_response("delete", "삭제")
+    confirm.add_response("restore", "이어 쓰기")
+    confirm.set_response_appearance("delete", Adw.ResponseAppearance.DESTRUCTIVE)
+    confirm.set_response_appearance("restore", Adw.ResponseAppearance.SUGGESTED)
+    confirm.set_close_response("later")
+    confirm.set_default_response("restore")
+    confirm.connect("response", reply)
+    confirm.present(parent)
+
+
+def ask_close(parent, keep, reply):
+    confirm = Adw.AlertDialog(
+        heading="Voicepad를 닫을까요?",
+        body="진행 중인 녹음은 사라집니다. 보관한 본문은 다음 실행에서 이어 쓸 수 있어요."
+        if keep
+        else "진행 중인 녹음과 저장하지 않은 본문은 사라집니다.",
+    )
+    confirm.add_response("cancel", "계속 사용")
+    if keep:
+        confirm.add_response("keep", "보관 후 닫기")
+        confirm.set_response_appearance("keep", Adw.ResponseAppearance.SUGGESTED)
+    confirm.add_response("quit", "버리고 닫기" if keep else "닫기")
+    confirm.set_response_appearance("quit", Adw.ResponseAppearance.DESTRUCTIVE)
+    confirm.set_close_response("cancel")
+    confirm.set_default_response("cancel")
+    confirm.connect("response", reply)
+    confirm.present(parent)

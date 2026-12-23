@@ -246,3 +246,139 @@ class DeskTests(unittest.TestCase):
             self.assertEqual(read_project(folder / "편집.json"), (cue,))
             self.assertTrue(desk.changed)
             self.assertEqual(desk.get_text(), "복사할 부분\n추가한 내용")
+
+    def isolate_draft(self):
+        from voicepad_linux.drafts import draft_path
+
+        base = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(
+            patch.dict(os.environ, XDG_CONFIG_HOME=base, XDG_STATE_HOME=base)
+        )
+        self.addCleanup(self.desk.shutdown)
+        return draft_path()
+
+    def test_no_draft_before_consent_or_on_failed_opt_in(self):
+        desk = self.desk
+        path = self.isolate_draft()
+        desk.accept_recording("기록 전")
+        self.assertFalse(path.parent.exists())
+        self.assertIsNone(desk.recovery.timer)
+        with patch.object(desk.prefs, "save", side_effect=OSError):
+            self.assertFalse(desk.set_draft(True))
+        self.assertFalse(desk.prefs.keep_draft)
+        self.assertFalse(path.exists())
+        self.assertIsNone(desk.recovery.store)
+        self.assertIsNone(desk.recovery.timer)
+
+    def test_restore_never_sends_to_clipboard_or_starts_remote_recording(self):
+        from voicepad_linux import gui
+        from voicepad_linux.drafts import DraftFile
+
+        path = self.isolate_draft()
+        store = DraftFile()
+        try:
+            store.update("직접 고친 내용")
+        finally:
+            store.close()
+        with (
+            patch.object(gui, "Session"),
+            patch.object(gui.Desk, "refresh"),
+            patch.object(gui, "installed_models", return_value=[]),
+            patch.object(
+                gui.Preferences,
+                "load",
+                return_value=gui.Preferences(auto_copy=True, keep_draft=True),
+            ),
+            patch.object(gui.shortcut, "active", return_value=False),
+            patch.object(gui.Desk, "copy") as copy,
+            patch.object(gui, "ask_restore") as ask,
+        ):
+            other = gui.Desk(self.app)
+            self.addCleanup(other.destroy)
+            self.addCleanup(other.shutdown)
+            self.assertEqual(ask.call_args.args[1], len("직접 고친 내용"))
+            other.toggle(remote=True)
+            other.session.toggle.assert_not_called()
+            self.assertEqual(other.get_text(), "")
+            ask.call_args.args[2](None, "restore")
+            copy.assert_not_called()
+            self.assertEqual(other.get_text(), "직접 고친 내용")
+            self.assertTrue(other.changed)
+            self.assertEqual(other.last_text, "")
+            self.assertIsNone(other.cues)
+            other.clear_text()
+            self.assertFalse(path.exists())
+
+    def test_only_current_plain_text_save_removes_draft(self):
+        from voicepad_captions import Cue
+
+        desk = self.desk
+        path = self.isolate_draft()
+        self.assertTrue(desk.set_draft(True))
+        desk.accept_file([Cue(0, 1200, "자막")], path.with_suffix(".wav"), 0.3)
+        with patch.object(desk.files, "choose") as choose:
+            desk.save_text()
+            save = choose.call_args.args[1]
+            desk.append_text("뒤에 추가한 글")
+            self.assertTrue(desk.recovery.flush(keep=True))
+            save(path.with_suffix(".txt"))
+            self.assertEqual(path.read_text(), "자막\n뒤에 추가한 글")
+            desk._choose_save("json")
+            choose.call_args.args[1](path.with_suffix(".json"))
+            self.assertTrue(path.exists())
+            desk.save_text()
+            choose.call_args.args[1](path.with_suffix(".txt"))
+            self.assertFalse(path.exists())
+            self.assertFalse(desk.changed)
+            self.assertIsNone(desk.recovery.timer)
+
+    def test_pending_write_is_drained_before_disabling(self):
+        from gi.repository import GLib
+
+        path = self.isolate_draft()
+        desk = self.desk
+        desk.accept_recording("자동 보관할 본문")
+        self.assertTrue(desk.set_draft(True))
+        recovery = desk.recovery
+        GLib.source_remove(recovery.timer)
+        recovery._checkpoint()
+        self.assertTrue(desk.set_draft(False))
+        desk.append_text("비공개")
+        self.assertFalse(path.exists())
+        self.assertIsNone(recovery.timer)
+        self.assertIsNone(recovery.store)
+        self.assertIsNone(recovery.writing)
+
+    def test_do_not_clobber_existing_draft_when_switching_on(self):
+        from voicepad_linux.drafts import DraftFile
+
+        path = self.isolate_draft()
+        other = DraftFile()
+        try:
+            other.update("이전 글")
+        finally:
+            other.close()
+        self.desk.append_text("지금 글")
+        self.assertFalse(self.desk.set_draft(True))
+        self.assertFalse(self.desk.prefs.keep_draft)
+        self.assertEqual(path.read_text(), "이전 글")
+        self.assertEqual(self.desk.get_text(), "지금 글")
+
+    def test_close_with_failed_checkpoint_keeps_editor_open(self):
+        desk = self.desk
+        path = self.isolate_draft()
+        self.assertTrue(desk.set_draft(True))
+        desk.append_text("첫 문장")
+        self.assertTrue(desk.recovery.flush(keep=True))
+        desk.append_text("다음 문장")
+        with patch("voicepad_linux.gui.ask_close") as ask:
+            self.assertTrue(desk.close_request())
+        with patch("voicepad_linux.drafts.write_text", side_effect=OSError):
+            ask.call_args.args[2](None, "keep")
+        self.assertFalse(desk.closed)
+        self.assertEqual(path.read_text(), "첫 문장")
+        self.assertEqual(desk.get_text(), "첫 문장\n다음 문장")
+        self.assertTrue(desk.warning.get_visible())
+        ask.call_args.args[2](None, "quit")
+        self.assertFalse(path.exists())
+        self.assertTrue(desk.closed)

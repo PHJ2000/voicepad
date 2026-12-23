@@ -14,7 +14,9 @@ from . import shortcut
 from .core import DEVICES, KEY_LABEL, PREVIEW, PROFILES, ROOT, Preferences
 
 
-def show_settings(parent, p: Preferences, models, *, persist, update_keys, warm):
+def show_settings(
+    parent, p: Preferences, models, *, persist, update_keys, warm, set_draft
+):
     dialog = Adw.PreferencesDialog(title="Voicepad 설정")
     page = Adw.PreferencesPage(title="받아쓰기")
     dialog.add(page)
@@ -103,6 +105,30 @@ def show_settings(parent, p: Preferences, models, *, persist, update_keys, warm)
         "녹음 종료 후 자동 복사",
         "이번에 받아쓴 글로 클립보드를 바꿉니다. 클립보드 관리자가 기록을 저장할 수 있어요.",
     )
+    group = Adw.PreferencesGroup(
+        title="본문 복구",
+        description="이 PC에 미저장 본문 한 건을 평문으로 보관합니다. 녹음과 자막 시간은 담지 않아요. 공용 PC에서는 꺼 두세요.",
+    )
+    page.add(group)
+    keep = Adw.SwitchRow(
+        title="임시본 보관",
+        subtitle="다음에 이어 쓸 수 있어요. 본문 저장·비우기 또는 이 설정을 끄면 임시본을 삭제합니다.",
+        active=p.keep_draft,
+    )
+
+    def change_draft(*_):
+        if keep.get_active() == p.keep_draft:
+            return
+        if not set_draft(keep.get_active()):
+            keep.set_active(p.keep_draft)
+            dialog.add_toast(
+                Adw.Toast(
+                    title="임시본 설정을 확인하세요. 창을 닫으면 안내가 보입니다."
+                )
+            )
+
+    keep.connect("notify::active", change_draft)
+    group.add(keep)
     group = Adw.PreferencesGroup(title="파일 자막")
     page.add(group)
     studio = Adw.ActionRow(

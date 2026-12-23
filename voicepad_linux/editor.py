@@ -65,6 +65,11 @@ class TranscriptEditor:
         editor = Gtk.Overlay(child=scroll)
         editor.add_overlay(self.hint)
         editor.add_css_class("vp-list")
+        self.draft = label("", "vp-muted")
+        self.draft.set_visible(False)
+        self.draft.set_tooltip_text(
+            "저장하지 않은 본문 한 건을 이 PC에 평문으로 보관합니다."
+        )
         self.count = label("0자", "vp-muted", expand=True)
         clear = button(
             "edit-clear-all-symbolic",
@@ -88,6 +93,7 @@ class TranscriptEditor:
             box(
                 label("받아쓴 글", "vp-title"),
                 self.count,
+                self.draft,
                 engine,
                 undo,
                 clear,
