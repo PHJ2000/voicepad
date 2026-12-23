@@ -382,3 +382,65 @@ class DeskTests(unittest.TestCase):
         ask.call_args.args[2](None, "quit")
         self.assertFalse(path.exists())
         self.assertTrue(desk.closed)
+
+    def open_saved_body(self):
+        from voicepad_linux import gui
+        from voicepad_linux.drafts import DraftFile
+
+        path = self.isolate_draft()
+        store = DraftFile()
+        try:
+            store.update("이미 보관한 본문")
+        finally:
+            store.close()
+        desk = self.desk
+        saved = desk.recovery.start(startup=True)
+        ask = self.enterContext(patch.object(gui, "ask_restore"))
+        desk._ask_restore(saved)
+        return desk, path, ask
+
+    def test_failed_restore_delete_never_replaces_the_previous_body(self):
+        desk, path, ask = self.open_saved_body()
+        reply = ask.call_args.args[2]
+        with patch.object(desk.recovery.store, "update", side_effect=OSError):
+            reply(None, "delete")
+        self.assertTrue(desk.recovery.pending)
+        self.assertEqual(ask.call_count, 2)
+        self.assertEqual(path.read_text(), "이미 보관한 본문")
+        self.assertIsNone(desk.recovery.timer)
+        desk.toggle(remote=True)
+        desk.session.toggle.assert_not_called()
+        ask.call_args.args[2](None, "delete")
+        self.assertFalse(path.exists())
+        self.assertFalse(desk.recovery.pending)
+
+    def test_restore_does_not_rewrite_unchanged_text_or_process_a_late_reply(self):
+        desk, path, ask = self.open_saved_body()
+        reply = ask.call_args.args[2]
+        reply(None, "restore")
+        self.assertFalse(desk.recovery.pending)
+        self.assertIsNone(desk.recovery.timer)
+        self.assertEqual(desk.get_text(), path.read_text())
+        reply(None, "delete")
+        self.assertEqual(desk.get_text(), path.read_text())
+        desk.append_text("추가")
+        self.assertIsNotNone(desk.recovery.timer)
+        self.assertTrue(desk.recovery.flush(keep=True))
+        self.assertEqual(path.read_text(), "이미 보관한 본문\n추가")
+
+    def test_failed_opt_out_delete_stops_future_writes_and_warns(self):
+        from voicepad_linux.core import Preferences
+
+        desk = self.desk
+        path = self.isolate_draft()
+        self.assertTrue(desk.set_draft(True))
+        desk.append_text("저장된 문장")
+        self.assertTrue(desk.recovery.flush(keep=True))
+        with patch.object(desk.recovery.store, "update", side_effect=OSError):
+            self.assertFalse(desk.set_draft(False))
+        self.assertFalse(Preferences.load().keep_draft)
+        self.assertIsNone(desk.recovery.store)
+        desk.append_text("더 쓰지 않을 문장")
+        self.assertIsNone(desk.recovery.timer)
+        self.assertEqual(path.read_text(), "저장된 문장")
+        self.assertIn("삭제", desk.warning.get_text())

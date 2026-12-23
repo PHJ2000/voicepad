@@ -76,10 +76,14 @@ def choose_caption_format(parent, selected):
     dialog.present(parent)
 
 
-def ask_restore(parent, size, reply):
+def ask_restore(parent, size, reply, *, retry=False):
     confirm = Adw.AlertDialog(
-        heading="이전 본문을 이어 쓸까요?",
-        body=f"이 PC에 미저장 본문 {size:,}자가 있어요. 이어 써도 클립보드나 다른 앱으로 보내지 않습니다.",
+        heading="임시본을 삭제하지 못했어요" if retry else "이전 본문을 이어 쓸까요?",
+        body=(
+            "새 글로 덮어쓰지 않도록 보관을 멈췄어요. 이전 글을 이어 쓰거나 폴더를 확인한 뒤 다시 시도하세요."
+            if retry
+            else f"이 PC에 미저장 본문 {size:,}자가 있어요. 이어 써도 클립보드나 다른 앱으로 보내지 않습니다."
+        ),
     )
     confirm.add_response("later", "나중에 · 앱 닫기")
     confirm.add_response("delete", "삭제")

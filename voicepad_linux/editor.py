@@ -102,7 +102,7 @@ class TranscriptEditor:
         )
         content.append(editor)
         self.info = label(
-            "이 PC에서 처리하며 녹음과 본문은 자동 저장하지 않아요.",
+            "",
             "vp-muted",
             expand=True,
             wrap=True,

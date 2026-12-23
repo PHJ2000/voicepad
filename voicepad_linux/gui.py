@@ -118,48 +118,26 @@ class Desk(Adw.ApplicationWindow):
         self.session.warm()
         self.connect("notify::is-active", self._focus_changed)
         if self.prefs.keep_draft:
-            self.info.set_text(
-                "미저장 본문을 이 PC에 평문으로 보관합니다. 녹음은 저장하지 않아요."
-            )
             saved = self.recovery.start(startup=True)
             if saved:
                 self._ask_restore(saved)
 
-    def _ask_restore(self, saved):
+    def _ask_restore(self, saved, *, retry=False):
         def reply(_, response):
-            if response == "later":
+            if self.closed or not self.recovery.pending:
+                return
+            if response not in ("restore", "delete"):
                 self.shutdown()
                 self.destroy()
                 return
-            self.recovery.pending = False
-            if response == "restore":
-                self.append_text(saved)
-                self.info.set_text("임시본을 복원했어요. Ctrl+S로 본문을 저장하세요.")
-            else:
-                self.recovery.flush(keep=False)
+            if not self.recovery.resolve(saved, restore=response == "restore"):
+                self._ask_restore(saved, retry=True)
 
         self.present()
-        ask_restore(self, len(saved), reply)
+        ask_restore(self, len(saved), reply, retry=retry)
 
     def set_draft(self, enabled):
-        if enabled and self.recovery.start() is None:
-            return False
-        self.prefs.keep_draft = enabled
-        if not self.persist():
-            self.prefs.keep_draft = not enabled
-            if enabled:
-                self.recovery.stop()
-            self.warn("설정을 저장하지 못해 임시본 설정을 변경하지 않았어요.")
-            return False
-        if enabled:
-            if self.changed:
-                self.recovery.changed()
-            self.info.set_text(
-                "미저장 본문을 이 PC에 평문으로 보관합니다. 녹음은 저장하지 않아요."
-            )
-            return True
-        self.info.set_text("이 PC에서 처리하며 녹음과 본문은 자동 저장하지 않아요.")
-        return self.recovery.stop(discard=True)
+        return self.recovery.configure(enabled, self.prefs, self.persist)
 
     def _focus_changed(self, *_):
         if self.is_active() and not self.closed:
@@ -697,11 +675,11 @@ class Desk(Adw.ApplicationWindow):
         if not self.changed and self.session.state == "idle":
             self.shutdown()
             return False
-        keep = self.changed and self.recovery.store is not None
+        keep = self.changed and self.recovery.active
 
         def reply(_, response):
             if response in ("quit", "keep"):
-                if self.recovery.store and not self.recovery.flush(
+                if self.recovery.active and not self.recovery.flush(
                     keep=response == "keep" and self.changed
                 ):
                     return
