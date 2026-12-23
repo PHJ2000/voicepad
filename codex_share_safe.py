@@ -7,6 +7,8 @@ import re
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
+from voicepad_storage import same_source, write_text
+
 PROJECT_ROOT = Path(__file__).resolve().parent
 TEXT_KEYS_TO_MASK = {
     "text",
@@ -195,40 +197,6 @@ def sanitize_for_sharing(
     return value
 
 
-def render_share_safe_text(text: str, *, project_root: Path | None = None) -> str:
-    stripped = text.lstrip()
-    if stripped.startswith(("{", "[")):
-        try:
-            payload = json.loads(text)
-        except json.JSONDecodeError:
-            return mask_share_safe_text(text, project_root=project_root)
-        return json.dumps(
-            sanitize_for_sharing(payload, project_root=project_root),
-            ensure_ascii=False,
-            indent=2,
-        )
-    return mask_share_safe_text(text, project_root=project_root)
-
-
-def write_share_safe_json(
-    payload: Any,
-    output_path: Path,
-    *,
-    project_root: Path | None = None,
-    mask_text_fields: bool = True,
-) -> Path:
-    sanitized = sanitize_for_sharing(
-        payload,
-        project_root=project_root,
-        mask_text_fields=mask_text_fields,
-    )
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(
-        json.dumps(sanitized, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    return output_path
-
-
 def export_share_safe_file(
     input_path: Path,
     output_path: Path | None = None,
@@ -239,7 +207,7 @@ def export_share_safe_file(
     destination = output_path or input_path.with_name(
         f"{input_path.stem}.share-safe{input_path.suffix}"
     )
-    if input_path.resolve() == destination.resolve():
+    if same_source(input_path, destination):
         raise ValueError("원본과 다른 출력 파일을 선택하세요.")
     original = input_path.read_text(encoding="utf-8-sig")
     stripped = original.lstrip()
@@ -291,8 +259,7 @@ def export_share_safe_file(
             )
     else:
         rendered = mask_share_safe_text(original, project_root=project_root)
-    with destination.open("x", encoding="utf-8") as handle:
-        handle.write(rendered)
+    write_text(destination, rendered)
     return destination
 
 

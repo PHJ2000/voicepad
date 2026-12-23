@@ -56,6 +56,23 @@ class ShareSafeJsonTests(unittest.TestCase):
         self.assertEqual(masked["url"], "http://<local-host>:11434")
         self.assertEqual(masked["path"], "<user-home>/secret.txt")
 
+    def test_export_refuses_existing_files_and_links_to_original(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "source.json"
+            source.write_text('{"text": "원본"}', encoding="utf-8")
+            alias = root / "alias.json"
+            alias.hardlink_to(source)
+            occupied = root / "old.json"
+            occupied.write_bytes(b"old")
+            with self.assertRaises(ValueError):
+                export_share_safe_file(source, alias)
+            with self.assertRaises(FileExistsError):
+                export_share_safe_file(source, occupied)
+            self.assertEqual(occupied.read_bytes(), b"old")
+            self.assertEqual(source.read_text(encoding="utf-8"), '{"text": "원본"}')
+            self.assertFalse(list(root.glob(".voicepad-*")))
+
     def test_exports_plain_text_file(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             temp_dir = Path(tmp_dir)

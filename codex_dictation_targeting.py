@@ -480,35 +480,6 @@ def is_target_window(info: WinInfo | None) -> bool:
     return os.name != "nt" or not _protected_focus(gui_focus_info(info))
 
 
-def list_terminal_windows() -> list[WinInfo]:
-    user32 = ctypes.windll.user32
-    windows = []
-    enum_proc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
-
-    def _cb(hwnd, _lparam):
-        try:
-            if not user32.IsWindowVisible(hwnd):
-                return True
-            length = user32.GetWindowTextLengthW(hwnd)
-            if length <= 0:
-                return True
-            title = ctypes.create_unicode_buffer(length + 1)
-            user32.GetWindowTextW(hwnd, title, length + 1)
-            cls = ctypes.create_unicode_buffer(256)
-            user32.GetClassNameW(hwnd, cls, 256)
-            pid = ctypes.c_ulong()
-            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-            info = WinInfo(int(hwnd), int(pid.value), title.value, cls.value, safe_proc(int(pid.value)))
-            if is_terminal(info):
-                windows.append(info)
-        except Exception:
-            pass
-        return True
-
-    user32.EnumWindows(enum_proc(_cb), 0)
-    return windows
-
-
 def focus_window(hwnd: int) -> bool:
     user32 = ctypes.windll.user32
     if not hwnd:
@@ -520,13 +491,6 @@ def focus_window(hwnd: int) -> bool:
         return True
     except Exception:
         return False
-
-
-def focus_best_terminal() -> bool:
-    windows = list_terminal_windows()
-    if not windows:
-        return False
-    return focus_window(windows[0].hwnd)
 
 
 def control_window_state(info: WinInfo | None, action: str) -> bool:

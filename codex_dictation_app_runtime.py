@@ -7,13 +7,11 @@ import queue
 import re
 import subprocess
 import tempfile
-import threading
 import time
 import traceback
 import webbrowser
 from pathlib import Path
 
-import numpy as np
 import soundfile as sf
 from tkinter import messagebox
 
@@ -37,7 +35,6 @@ from codex_dictation_settings import (
     normalize_language_value,
     normalize_llm_profile_value,
     normalize_output_mode_value,
-    resolve_llm_model,
     save_settings,
     setting_value,
 )
@@ -147,29 +144,6 @@ def describe_hotkey_update(previous_values: dict[str, str], settings) -> str:
 def release_status_text() -> str:
     return f"현재 버전 v{APP_VERSION} | 새 버전 확인과 다운로드: GitHub Releases"
 class AppRuntimeMixin:
-    def set_model_prepare_state(
-        self,
-        phase: str,
-        *,
-        first_attempt: bool = False,
-        error: str = "",
-        log_message: bool = True,
-    ):
-        brief, detail = describe_model_prepare_state(
-            self.s.whisper_model,
-            phase,
-            first_attempt=first_attempt,
-            error=error,
-        )
-        self.model_status_brief = brief
-        self.refresh_quick_start()
-        try:
-            self.root.update_idletasks()
-        except Exception:
-            pass
-        if log_message:
-            self.log(detail)
-
     def summarize_all_hotkeys(self) -> str:
         return summarize_hotkey_group("현재 앱 단축키", app_hotkey_items(self.s))
 
@@ -591,6 +565,7 @@ class AppRuntimeMixin:
                             "review_only": capture.review_only,
                             "history_enabled": capture.history_enabled,
                             "elapsed": time.perf_counter() - started,
+                            "whisper_model": capture.whisper_model,
                             "audio_seconds": len(audio) / capture.sample_rate,
                             "source": source,
                         },
@@ -605,35 +580,6 @@ class AppRuntimeMixin:
                     except Exception:
                         pass
                 self.jobs.task_done()
-
-    def warmup_model(self):
-        started = time.perf_counter()
-        path = None
-        first_attempt = not bool(getattr(self.backend, "cache", {}))
-        try:
-            self.set_model_prepare_state("loading", first_attempt=first_attempt)
-            self.backend._model(self.s)
-            self.set_model_prepare_state("warming", log_message=False)
-            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as handle:
-                path = Path(handle.name)
-            sf.write(path, np.zeros(max(int(self.s.sample_rate * 0.35), 1), dtype=np.float32), self.s.sample_rate)
-            self.backend.transcribe(path, self.s)
-            self.set_model_prepare_state("ready", log_message=False)
-            self.log(f"Model warmup finished in {time.perf_counter() - started:.2f}s")
-        except Exception as exc:
-            if path is None:
-                self.set_model_prepare_state("load_failed", error=str(exc), log_message=False)
-            else:
-                self.set_model_prepare_state("warmup_failed", error=str(exc), log_message=False)
-            self.log(f"Model warmup failed: {exc}")
-        finally:
-            if path is not None:
-                try:
-                    path.unlink(missing_ok=True)
-                except Exception:
-                    pass
-            self.refresh_quick_start()
-            self.refresh_status()
 
     def show_doctor(self):
         self.last_doctor_report = doctor(self.s)
@@ -714,6 +660,9 @@ class AppRuntimeMixin:
                     self.transcribing = False
                     self.active_transcription_source = ""
                     self.refresh_status()
+                    self.model_status_brief, _ = describe_model_prepare_state(
+                        payload.get("whisper_model", self.s.whisper_model), "ready"
+                    )
                     if not payload["text"]:
                         self.beep("error")
                         self.log(f"No speech detected from {payload['source']}")
@@ -758,7 +707,6 @@ class AppRuntimeMixin:
                         self.hold_delivery()
                         self.beep("error")
                         continue
-                    self.model_status_brief = "전사 모델 준비됨"
                     self.beep("done")
                     self.log(f"Transcript ready from {payload['source']} in {float(payload['elapsed']):.2f}s for {float(payload['audio_seconds']):.2f}s audio")
                 elif kind == "error":

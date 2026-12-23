@@ -204,6 +204,7 @@ class AlwaysListenRegressionTests(unittest.TestCase):
             runtime_module.append_history = original_append_history
 
         self.assertEqual(runtime.last, "second result")
+        self.assertEqual(runtime.model_status_brief, f"모델 준비됨 ({runtime.s.whisper_model})")
         self.assertEqual(runtime.emitted, ["first result", "second result"])
         self.assertEqual([text for text, _ in runtime.history], ["first result", "second result"])
         self.assertEqual([meta["source"] for _, meta in runtime.history], ["always_listen", "always_listen"])
