@@ -483,3 +483,22 @@ class DeskTests(unittest.TestCase):
         desk.on_session("state", "idle")
         self.assertEqual(panel.time.get_text(), "00:00")
         self.assertFalse(panel.meter.levels)
+
+    def test_format_error_preserves_saved_draft_and_shows_exporter_message(self):
+        from voicepad_captions import Cue, export
+
+        desk = self.desk
+        path = self.isolate_draft()
+        self.assertTrue(desk.set_draft(True))
+        desk.accept_file([Cue(0, 500, "첫 마디")], Path("녹음.wav"), 0.1)
+        self.assertTrue(desk.recovery.flush(keep=True))
+        invalid = path.with_suffix(".txt")
+        with self.assertRaises(ValueError) as error:
+            export(desk.cues, "srt", invalid)
+        with patch.object(desk.files, "choose") as choose:
+            desk._choose_save("srt")
+            choose.call_args.args[1](invalid)
+        self.assertEqual(desk.warning.get_text(), str(error.exception))
+        self.assertTrue(desk.changed)
+        self.assertFalse(invalid.exists())
+        self.assertEqual(path.read_text(), "첫 마디")

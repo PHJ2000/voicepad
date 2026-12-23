@@ -566,20 +566,18 @@ class Desk(Adw.ApplicationWindow):
                 return
             try:
                 request.write(path)
-            except (OSError, ValueError):
-                if path.suffix.lower() != "." + kind:
-                    self.warn(f"파일 이름을 .{kind}로 끝내 주세요.")
-                else:
-                    self.warn(
-                        "이 위치에 저장할 수 없어요. 원본과 다른 이름과 폴더를 선택하세요."
-                    )
+            except (OSError, UnicodeError):
+                self.warn("이 위치에 저장할 수 없어요. 다른 이름과 폴더를 선택하세요.")
                 return
-            if kind == "txt" and not self.editor.mark_saved(at):
-                self.notice("저장 창을 연 뒤 추가된 글은 한 번 더 저장하세요.")
-            else:
-                if kind == "txt":
-                    self.recovery.flush(keep=False)
-                self.notice("저장했어요.")
+            except ValueError as exc:
+                self.warn(str(exc))
+                return
+            if kind == "txt":
+                if not self.editor.mark_saved(at):
+                    self.notice("저장 창을 연 뒤 추가된 글은 한 번 더 저장하세요.")
+                    return
+                self.recovery.flush(keep=False)
+            self.notice("저장했어요.")
 
         self.files.choose(self, save, self.warn, kind=kind)
 
