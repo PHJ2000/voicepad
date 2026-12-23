@@ -12,7 +12,6 @@ from codex_dictation_commands import (
     PASTE_COMMANDS,
     PASTE_UNDO_COMMANDS,
     REPLACE_UNDO_COMMANDS,
-    SLOT_NUMBER_WORDS,
     WINDOW_MAXIMIZE_COMMANDS,
     WINDOW_MINIMIZE_COMMANDS,
     WINDOW_RESTORE_COMMANDS,
@@ -22,6 +21,7 @@ from codex_dictation_commands import (
     parse_delete_count_text,
     parse_language_switch_text,
     parse_media_command_text,
+    parse_slot_command_text,
 )
 from codex_dictation_settings import language_label, normalize_language_value, save_settings
 from codex_dictation_targeting import (
@@ -38,67 +38,29 @@ from codex_dictation_utils import command_key, normalize_text
 
 
 class AppCommandActionsMixin:
-    def _iter_slot_tokens(self, text: str):
-        raw = text.strip().lower()
-        compact = self._command_key(text)
-        for token, slot in SLOT_NUMBER_WORDS.items():
-            yield token, slot, raw, compact
-
-    def _parse_slot_command(self, text: str) -> tuple[str, int] | None:
-        for token, slot, raw, compact in self._iter_slot_tokens(text):
-            if raw in {f"{token}번 복사", f"복사 {token}번"} or compact in {f"{token}번복사", f"복사{token}번"}:
-                return ("copy", slot)
-            if raw in {f"{token}번 잘라", f"{token}번 잘라내기", f"잘라 {token}번"} or compact in {f"{token}번잘라", f"{token}번잘라내기", f"잘라{token}번"}:
-                return ("cut", slot)
-            if raw in {f"{token}번 붙여넣기", f"{token}번 붙여 넣기", f"붙여넣기 {token}번", f"붙여 넣기 {token}번"} or compact in {f"{token}번붙여넣기", f"붙여넣기{token}번"}:
-                return ("paste", slot)
-        return None
-
-    def copy_selection_to_buffer(self) -> bool:
-        copied = self._capture_selection_text(self._copy_hotkeys())
-        if not copied:
-            self.log("Voice command ignored: no selected text copied")
-            return False
-        return self._store_internal_buffer(copied)
-
-    def copy_selection_to_slot(self, slot: int) -> bool:
+    def copy_selection_to_buffer(self, slot: int | None = None) -> bool:
         copied = self._capture_selection_text(self._copy_hotkeys())
         if not copied:
             self.log("Voice command ignored: no selected text copied")
             return False
         return self._store_internal_buffer(copied, slot)
 
-    def cut_selection_to_buffer(self) -> bool:
-        cut_text = self._capture_selection_text(self._cut_hotkeys(), remove=True)
-        if not cut_text:
-            self.log("Voice command ignored: no selected text cut")
-            return False
-        return self._store_internal_buffer(cut_text)
-
-    def cut_selection_to_slot(self, slot: int) -> bool:
+    def cut_selection_to_buffer(self, slot: int | None = None) -> bool:
         cut_text = self._capture_selection_text(self._cut_hotkeys(), remove=True)
         if not cut_text:
             self.log("Voice command ignored: no selected text cut")
             return False
         return self._store_internal_buffer(cut_text, slot)
 
-    def paste_internal_buffer(self) -> bool:
-        if not self.internal_buffer:
-            self.log("Voice command ignored: internal buffer is empty")
-            return False
-        ok = self._paste_payload(self.internal_buffer)
-        if ok:
-            self.log("Voice command executed: paste internal buffer")
-        return ok
-
-    def paste_slot_buffer(self, slot: int) -> bool:
-        value = self.buffer_slots.get(slot, "")
+    def paste_internal_buffer(self, slot: int | None = None) -> bool:
+        value = self.internal_buffer if slot is None else self.buffer_slots.get(slot, "")
+        label = "internal buffer" if slot is None else f"slot {slot}"
         if not value:
-            self.log(f"Voice command ignored: slot {slot} is empty")
+            self.log(f"Voice command ignored: {label} is empty")
             return False
         ok = self._paste_payload(value)
         if ok:
-            self.log(f"Voice command executed: paste slot {slot}")
+            self.log(f"Voice command executed: paste {label}")
         return ok
 
     def _get_ai_correction_target(self) -> CorrectionTarget | None:
@@ -191,9 +153,6 @@ class AppCommandActionsMixin:
             self.log(f"{trace_id} | 정정 실패 -> 원문 유지/복구 확인 필요")
         return ok
 
-    def _command_key(self, text: str) -> str:
-        return command_key(text)
-
     def parse_language_switch(self, text: str) -> str | None:
         return parse_language_switch_text(text)
 
@@ -271,18 +230,18 @@ class AppCommandActionsMixin:
         return is_voice_command_text(text)
 
     def handle_voice_command(self, text: str) -> bool:
-        key = self._command_key(text)
+        key = command_key(text)
         if not key:
             return False
-        slot_command = self._parse_slot_command(text)
+        slot_command = parse_slot_command_text(text)
         if slot_command:
             action, slot = slot_command
             if action == "copy":
-                return self.copy_selection_to_slot(slot)
+                return self.copy_selection_to_buffer(slot)
             if action == "cut":
-                return self.cut_selection_to_slot(slot)
+                return self.cut_selection_to_buffer(slot)
             if action == "paste":
-                return self.paste_slot_buffer(slot)
+                return self.paste_internal_buffer(slot)
         if key in ENTER_COMMANDS:
             return self.send_enter()
         if key in COPY_COMMANDS:
