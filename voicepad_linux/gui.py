@@ -21,7 +21,6 @@ from .core import (
     APP_ID,
     KEY_LABEL,
     LANGUAGES,
-    LIMIT,
     PREVIEW,
     PROFILES,
     Preferences,
@@ -35,7 +34,7 @@ from .editor import TranscriptEditor
 from .recovery import Recovery
 from .session import Session
 from .settings import show_settings
-from .visuals import CSS, Waveform, box, button, label, margin, show_message
+from .visuals import CSS, RecordingControls, box, button, label, margin, show_message
 from .wordbook import Wordbook, show_original
 
 
@@ -209,35 +208,8 @@ class Desk(Adw.ApplicationWindow):
         self.warning.set_visible(False)
         content.append(self.warning)
 
-        self.time = label("00:00", "time")
-        self.status = label("녹음 대기", "status", expand=True)
-        self.meter = Waveform()
-        self.toggle_btn = button(
-            "audio-input-microphone-symbolic",
-            "녹음 시작",
-            self.toggle,
-            cls="vp-record",
-            hint="녹음 시작 또는 종료  F8",
-        )
-        self.abort_btn = button(
-            "process-stop-symbolic",
-            "취소",
-            self.cancel,
-            cls="vp-cancel",
-            hint="녹음 또는 인식 취소  Esc",
-        )
-        self.abort_btn.set_visible(False)
-        self.key = label("", "status", expand=True)
-        self.key.set_ellipsize(Pango.EllipsizeMode.END)
-        self.hero = box(
-            box(self.status, self.time),
-            self.meter,
-            box(self.key, self.abort_btn, self.toggle_btn),
-            column=True,
-            gap=8,
-        )
-        self.hero.add_css_class("vp-hero")
-        content.append(self.hero)
+        self.recording = RecordingControls(self.toggle, self.cancel)
+        content.append(self.recording.hero)
 
         self.original_btn = button(
             "edit-find-symbolic",
@@ -283,7 +255,7 @@ class Desk(Adw.ApplicationWindow):
         )
 
     def update_keys(self):
-        self.key.set_text(
+        self.recording.key.set_text(
             "F8   ·   " + KEY_LABEL if shortcut.active() else "F8  시작 / 종료"
         )
 
@@ -384,43 +356,14 @@ class Desk(Adw.ApplicationWindow):
             self.rescan,
         ):
             w.set_sensitive(idle)
-        self.toggle_btn.set_sensitive(state not in ("finishing", "file"))
-        self.abort_btn.set_visible(not idle)
-        self.status.set_text(
-            {
-                "idle": "녹음 대기",
-                "starting": "마이크 연결 중",
-                "recording": "듣고 있어요",
-                "finishing": "받아쓰는 중",
-                "file": "파일 인식 중",
-            }[state]
-        )
-        red = state in ("starting", "recording")
-        (self.hero.add_css_class if red else self.hero.remove_css_class)("recording")
-        control = self.toggle_btn.get_child()
-        control.get_first_child().set_from_icon_name(
-            "media-playback-stop-symbolic" if red else "audio-input-microphone-symbolic"
-        )
-        action = "녹음 종료" if red else "녹음 시작"
-        control.get_last_child().set_text(action)
-        self.toggle_btn.update_property([Gtk.AccessibleProperty.LABEL], [action])
-        self.key.set_visible(idle or red)
-        self.toggle_btn.set_visible(idle or red)
+        self.recording.set_state(state)
         if state in ("starting", "file"):
-            self.signal_seen = False
-            self.meter.reset()
-            self.time.set_text("00:00")
             self.warn()
             self.info.set_text("Esc로 취소할 수 있어요. 이전 글은 그대로 유지됩니다.")
         elif idle:
-            self.preview.set_text("")
-            self.preview.set_visible(False)
-            self.meter.reset()
-            self.time.set_text("00:00")
+            show_message(self.preview, "")
         elif state == "recording":
-            self.info.set_text(
-                f"F8을 다시 누르면 종료합니다. 한 번에 최대 {LIMIT // 60}분까지 녹음할 수 있어요."
-            )
+            self.info.set_text(self.recording.hint)
 
     def notify_remote(self, message):
         if self.is_active():
@@ -454,22 +397,9 @@ class Desk(Adw.ApplicationWindow):
             if self.engine.get_text() != title:
                 self.engine.set_text(title)
         elif event == "level":
-            seconds, rms, peak = args
-            self.time.set_text(f"{int(seconds) // 60:02d}:{int(seconds) % 60:02d}")
-            self.meter.add(rms, peak)
-            if peak > 0.005 and not self.signal_seen:
-                self.signal_seen = True
-                self.info.set_text(
-                    f"F8을 다시 누르면 종료합니다. 한 번에 최대 {LIMIT // 60}분까지 녹음할 수 있어요."
-                )
-            if peak > 0.99:
-                self.info.set_text(
-                    "입력음이 너무 커요. 마이크와 거리를 두거나 입력 음량을 낮춰 주세요."
-                )
-            elif seconds > 3 and not getattr(self, "signal_seen", False):
-                self.info.set_text(
-                    "입력음이 거의 없어요. 마이크와 음소거 상태를 확인하세요."
-                )
+            hint = self.recording.level(*args)
+            if hint:
+                self.info.set_text(hint)
         elif event == "draft":
             show_message(
                 self.preview, "미리 보기  ·  " + args[0][-170:] if args[0] else ""

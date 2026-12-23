@@ -444,3 +444,42 @@ class DeskTests(unittest.TestCase):
         self.assertIsNone(desk.recovery.timer)
         self.assertEqual(path.read_text(), "저장된 문장")
         self.assertIn("삭제", desk.warning.get_text())
+
+    def test_recording_warning_clears_after_a_normal_level_and_resets(self):
+        desk = self.desk
+        desk.on_session("state", "starting")
+        desk.on_session("state", "recording")
+        normal = desk.info.get_text()
+        desk.on_session("level", 3.1, 0.0, 0.0)
+        self.assertIn("거의 없어요", desk.info.get_text())
+        desk.on_session("level", 3.2, 0.1, 0.4)
+        self.assertEqual(desk.info.get_text(), normal)
+        desk.on_session("level", 4.0, 0.9, 1.0)
+        self.assertIn("너무 커요", desk.info.get_text())
+        desk.on_session("level", 4.2, 0.1, 0.4)
+        self.assertIn("너무 커요", desk.info.get_text())
+        desk.on_session("level", 7.0, 0.1, 0.4)
+        self.assertEqual(desk.info.get_text(), normal)
+        desk.on_session("state", "idle")
+        desk.on_session("state", "starting")
+        desk.on_session("state", "recording")
+        desk.on_session("level", 3.1, 0.0, 0.0)
+        self.assertIn("거의 없어요", desk.info.get_text())
+
+    def test_level_samples_only_update_clock_and_hint_when_they_change(self):
+        desk = self.desk
+        desk.on_session("state", "starting")
+        desk.on_session("state", "recording")
+        panel = desk.recording
+        with (
+            patch.object(panel.time, "set_text") as clock,
+            patch.object(desk.info, "set_text") as hint,
+        ):
+            for i in range(100):
+                desk.on_session("level", 61 + i / 100, 0.9, 1)
+            clock.assert_called_once_with("01:01")
+            hint.assert_called_once()
+        self.assertEqual(len(panel.meter.levels), 100)
+        desk.on_session("state", "idle")
+        self.assertEqual(panel.time.get_text(), "00:00")
+        self.assertFalse(panel.meter.levels)

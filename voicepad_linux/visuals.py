@@ -8,7 +8,9 @@ from collections import deque
 import gi
 
 gi.require_version("Graphene", "1.0")
-from gi.repository import Gdk, Graphene, Gtk
+from gi.repository import Gdk, Graphene, Gtk, Pango
+
+from .core import LIMIT
 
 CSS = b"""
 .vp-hero { background: #28204f; color: #faf9ff; border-radius: 20px; padding: 18px 22px; }
@@ -116,3 +118,99 @@ class Waveform(Gtk.Widget):
             x = (i + 0.5) * width / n
             self.rect.init(x - 1.5, height / 2 - a, 3, 2 * a)
             snapshot.append_color(color, self.rect)
+
+
+class RecordingControls:
+    """Keep meter updates local to the recording panel."""
+
+    normal = f"F8을 다시 누르면 종료합니다. 한 번에 최대 {LIMIT // 60}분까지 녹음할 수 있어요."
+    loud = "입력음이 너무 커요. 마이크와 거리를 두거나 입력 음량을 낮춰 주세요."
+    quiet = "입력음이 거의 없어요. 마이크와 음소거 상태를 확인하세요."
+
+    def __init__(self, toggle, cancel):
+        self.time = label("00:00", "time")
+        self.status = label("녹음 대기", "status", expand=True)
+        self.meter = Waveform()
+        self.toggle_btn = button(
+            "audio-input-microphone-symbolic",
+            "녹음 시작",
+            toggle,
+            cls="vp-record",
+            hint="녹음 시작 또는 종료  F8",
+        )
+        self.abort_btn = button(
+            "process-stop-symbolic",
+            "취소",
+            cancel,
+            cls="vp-cancel",
+            hint="녹음 또는 인식 취소  Esc",
+        )
+        self.abort_btn.set_visible(False)
+        self.key = label("", "status", expand=True)
+        self.key.set_ellipsize(Pango.EllipsizeMode.END)
+        self.hero = box(
+            box(self.status, self.time),
+            self.meter,
+            box(self.key, self.abort_btn, self.toggle_btn),
+            column=True,
+            gap=8,
+        )
+        self.hero.add_css_class("vp-hero")
+        self._reset()
+
+    def _reset(self):
+        self.second = 0
+        self.signal_seen = False
+        self.loud_until = 0
+        self.hint = self.normal
+        self.meter.reset()
+        self.time.set_text("00:00")
+
+    def set_state(self, state):
+        idle = state == "idle"
+        self.toggle_btn.set_sensitive(state not in ("finishing", "file"))
+        self.abort_btn.set_visible(not idle)
+        self.status.set_text(
+            {
+                "idle": "녹음 대기",
+                "starting": "마이크 연결 중",
+                "recording": "듣고 있어요",
+                "finishing": "받아쓰는 중",
+                "file": "파일 인식 중",
+            }[state]
+        )
+        red = state in ("starting", "recording")
+        (self.hero.add_css_class if red else self.hero.remove_css_class)("recording")
+        control = self.toggle_btn.get_child()
+        control.get_first_child().set_from_icon_name(
+            "media-playback-stop-symbolic" if red else "audio-input-microphone-symbolic"
+        )
+        action = "녹음 종료" if red else "녹음 시작"
+        control.get_last_child().set_text(action)
+        self.toggle_btn.update_property([Gtk.AccessibleProperty.LABEL], [action])
+        self.key.set_visible(idle or red)
+        self.toggle_btn.set_visible(idle or red)
+        if idle or state in ("starting", "file"):
+            self._reset()
+
+    def level(self, seconds, rms, peak):
+        """Draw every sample but update the clock and guidance only on change."""
+        second = int(seconds)
+        if self.second != second:
+            self.second = second
+            self.time.set_text(f"{second // 60:02d}:{second % 60:02d}")
+        self.meter.add(rms, peak)
+        if peak > 0.005:
+            self.signal_seen = True
+        if peak > 0.99:
+            self.loud_until = seconds + 2
+        if seconds < self.loud_until:
+            hint = self.loud
+        elif seconds > 3 and not self.signal_seen:
+            hint = self.quiet
+        else:
+            hint = self.normal
+        if self.hint == hint:
+            return None
+        self.hint = hint
+        return hint
