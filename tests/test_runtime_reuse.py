@@ -46,6 +46,10 @@ class RuntimeTests(unittest.TestCase):
         )
         items = settings.hotkey_items(s)
         self.assertEqual(
+            tuple(item["field"] for item in items),
+            settings.ALL_CONFIGURABLE_HOTKEY_FIELDS,
+        )
+        self.assertEqual(
             [item["default"] for item in items],
             ["f7", "f8", "f9", "f10", "f11", "f1", "f2", "f3", "f4"],
         )

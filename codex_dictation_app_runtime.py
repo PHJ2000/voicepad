@@ -145,8 +145,12 @@ def describe_hotkey_update(previous_values: dict[str, str], settings) -> str:
             warning_parts.append(f"{hotkey_display_text(hotkey)} 중복({labels})")
         messages.append("충돌 주의: " + " | ".join(warning_parts))
     return " ".join(messages)
+
+
 def release_status_text() -> str:
     return f"현재 버전 v{APP_VERSION} | 새 버전 확인과 다운로드: GitHub Releases"
+
+
 class AppRuntimeMixin:
     def summarize_all_hotkeys(self) -> str:
         return summarize_hotkey_group("현재 앱 단축키", app_hotkey_items(self.s))

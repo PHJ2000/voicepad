@@ -13,10 +13,10 @@ from codex_dictation_audio import (
     default_input_device_name,
     get_input_devices,
 )
-from codex_dictation_diagnostics import first_run_guidance
 from codex_dictation_output_state import OutputState
 from codex_dictation_postedit import AICorrectionPrefetchState, OllamaPostEditor
 from codex_dictation_settings import (
+    ALL_CONFIGURABLE_HOTKEY_FIELDS,
     APP_TITLE,
     audio_preset_label,
     language_label,
@@ -88,15 +88,7 @@ class App(AppRuntimeMixin, AppActionsMixin, AppUIMixin):
             "whisper_device",
             "whisper_compute_type",
             "initial_prompt",
-            "record_hotkey",
-            "always_listen_hotkey",
-            "paste_last_hotkey",
-            "toggle_output_hotkey",
-            "toggle_enter_hotkey",
-            "launcher_toggle_hotkey",
-            "launcher_show_hotkey",
-            "launcher_hide_hotkey",
-            "launcher_exit_hotkey",
+            *ALL_CONFIGURABLE_HOTKEY_FIELDS,
             "output_mode",
             "paste_hotkey",
             "max_record_seconds",
@@ -132,17 +124,7 @@ class App(AppRuntimeMixin, AppActionsMixin, AppUIMixin):
         self.history_items = []
         self.devices = [device["name"] for device in get_input_devices()]
         self._ui()
-        summary, checklist, paths, trouble = first_run_guidance(
-            self.s,
-            input_device_count=len(self.devices),
-            model_status=self.model_status_brief,
-            hotkey_status=self.hotkey_status_brief,
-        )
-        self.quick_start_summary.set(summary)
-        self.quick_start_checklist.set(checklist)
-        self.quick_start_paths.set(paths)
-        self.quick_start_trouble.set(trouble)
-        self.refresh_hotkey_overview()
+        self.refresh_quick_start()
         self.history_query.trace_add("write", self.on_history_query_changed)
         self.refresh_history_browser(preserve_selection=False)
         self.refresh_audio_profile_choices()

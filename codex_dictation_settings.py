@@ -94,6 +94,9 @@ LAUNCHER_HOTKEY_LABELS = {
     "launcher_hide_hotkey": "런처 숨기기",
     "launcher_exit_hotkey": "런처 종료",
 }
+APP_HOTKEY_FIELDS = tuple(DEFAULT_APP_HOTKEYS)
+LAUNCHER_HOTKEY_FIELDS = tuple(DEFAULT_LAUNCHER_HOTKEYS)
+ALL_CONFIGURABLE_HOTKEY_FIELDS = APP_HOTKEY_FIELDS + LAUNCHER_HOTKEY_FIELDS
 HOTKEY_MODIFIER_ORDER = ("ctrl", "alt", "shift", "win")
 HOTKEY_MODIFIER_ALIASES = {
     "ctrl": "ctrl",
