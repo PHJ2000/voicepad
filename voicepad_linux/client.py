@@ -5,14 +5,52 @@ from __future__ import annotations
 import os
 import subprocess
 import threading
+import time
 from collections import deque
 from collections.abc import Callable
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
 
 from .core import PREVIEW, ROOT, installation, model_dir
 from .protocol import Request, WorkerProblem, receive_ready, receive_result
+
+
+LOAD_SECONDS = 180
+VOICE_SECONDS = 120
+FILE_SECONDS = 300
+
+
+@contextmanager
+def watch_worker(proc, seconds):
+    """Bound blocked writes as well as reads. Progress extends a file job."""
+    stopped = threading.Event()
+    deadline = time.monotonic() + seconds
+    expired = False
+
+    def progress():
+        nonlocal deadline
+        deadline = time.monotonic() + seconds
+
+    def watch():
+        nonlocal expired
+        while not stopped.wait(max(0, deadline - time.monotonic())):
+            if time.monotonic() >= deadline:
+                expired = True
+                with suppress(OSError):
+                    proc.kill()
+                return
+
+    watcher = threading.Thread(target=watch, name="worker-timeout", daemon=True)
+    watcher.start()
+    try:
+        yield progress
+    finally:
+        stopped.set()
+        # A timer from a previous clip must never kill the next one.
+        watcher.join()
+        if expired:
+            raise TimeoutError from None
 
 
 def python_path() -> Path:
@@ -144,7 +182,8 @@ class Client:
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
                 )
-            self.status = receive_ready(proc.stdout, prefs.profile)
+            with watch_worker(proc, LOAD_SECONDS):
+                self.status = receive_ready(proc.stdout, prefs.profile)
             self.signature = sig
             self.status["fallback"] = cpu_only and prefs.device == "auto"
         self.emit(task, "ready", self.status)
@@ -167,6 +206,7 @@ class Client:
                 {"text": "선택한 모델을 설치하거나 다른 모델을 선택하세요."},
             )
             return
+        timed_out = False
         for retry_cpu in [False, True] if task.prefs.device == "auto" else [False]:
             if self._superseded(task):
                 return
@@ -174,29 +214,43 @@ class Client:
                 self._setup(task, retry_cpu)
                 if task.op == "warm" or self._superseded(task):
                     return
-                task.send(self.proc.stdin)
-                while True:
-                    data = receive_result(self.proc.stdout, task.op)
-                    # Consume the reply even if the preview is no longer useful.
-                    if self._superseded(task):
-                        return
-                    event = data["event"]
-                    self.emit(task, event, data)
-                    if event != "progress":
-                        return
+                seconds = FILE_SECONDS if task.op == "file" else VOICE_SECONDS
+                with watch_worker(self.proc, seconds) as progress:
+                    task.send(self.proc.stdin)
+                    while True:
+                        data = receive_result(self.proc.stdout, task.op)
+                        if data["event"] != "progress":
+                            break
+                        if task.op != "file":
+                            raise WorkerProblem
+                        progress()
+                        if not self._stale(task):
+                            self.emit(task, "progress", data)
+                # Drain superseded previews and emit a final result only once.
+                if not self._superseded(task):
+                    self.emit(task, data["event"], data)
+                return
             except (
                 OSError,
                 WorkerProblem,
                 ValueError,
                 KeyError,
                 subprocess.SubprocessError,
-            ):
+            ) as exc:
+                timed_out |= isinstance(exc, TimeoutError)
+                already_cpu = self.status and self.status["device"] == "cpu"
                 self._retire()
+                if already_cpu:
+                    break
         if not self._stale(task):
             self.emit(
                 task,
                 "error",
-                {"text": "인식기를 실행할 수 없어요. 모델 파일과 메모리를 확인하세요."},
+                {
+                    "text": "인식기가 응답하지 않아요. 다시 시도하거나 더 작은 모델을 선택하세요."
+                    if timed_out
+                    else "인식기를 실행할 수 없어요. 모델 파일과 메모리를 확인하세요."
+                },
             )
 
     def _run(self):
