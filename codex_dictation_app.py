@@ -2,17 +2,28 @@ from __future__ import annotations
 
 import queue
 import threading
-
 import tkinter as tk
 
-from codex_dictation_audio import AlwaysListen, Recorder, default_input_device_name, get_input_devices
 from codex_dictation_app_actions import AppActionsMixin
 from codex_dictation_app_runtime import AppRuntimeMixin
 from codex_dictation_app_ui import AppUIMixin
+from codex_dictation_audio import (
+    AlwaysListen,
+    Recorder,
+    default_input_device_name,
+    get_input_devices,
+)
 from codex_dictation_diagnostics import first_run_guidance
 from codex_dictation_output_state import OutputState
 from codex_dictation_postedit import AICorrectionPrefetchState, OllamaPostEditor
-from codex_dictation_settings import APP_TITLE, audio_preset_label, language_label, llm_profile_label, load_settings, save_settings
+from codex_dictation_settings import (
+    APP_TITLE,
+    audio_preset_label,
+    language_label,
+    llm_profile_label,
+    load_settings,
+    save_settings,
+)
 from codex_dictation_targeting import WinInfo
 from codex_dictation_transcription import WhisperBackend
 
@@ -61,7 +72,6 @@ class App(AppRuntimeMixin, AppActionsMixin, AppUIMixin):
         self.last_target_context = None
         self.last_target_window = launch_target
         self.last_always_listen_tuning_backup = None
-        self.startup_minimized = False
         self.internal_buffer = ""
         self.buffer_slots = {i: "" for i in range(1, 11)}
         self.ai_correction_seq = 0

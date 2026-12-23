@@ -1,25 +1,30 @@
 from __future__ import annotations
 
 import os
-import sys
-from dataclasses import replace
 import queue
 import re
 import subprocess
+import sys
 import tempfile
 import time
 import traceback
 import webbrowser
+from dataclasses import replace
 from pathlib import Path
-
-import soundfile as sf
 from tkinter import messagebox
 
+import soundfile as sf
+
 from codex_dictation_audio import trim_silence
-from codex_dictation_diagnostics import create_diagnostic_bundle, doctor, first_run_guidance
+from codex_dictation_diagnostics import (
+    create_diagnostic_bundle,
+    doctor,
+    first_run_guidance,
+)
 from codex_dictation_settings import (
     APP_NAME,
     APP_VERSION,
+    AUDIO_PRESET_VALUES,
     DATA_ROOT,
     LOG_PATH,
     SETTINGS_PATH,
@@ -38,26 +43,25 @@ from codex_dictation_settings import (
     save_settings,
     setting_value,
 )
-from codex_dictation_targeting import APP_PID, RecordingTarget, fg_info, focus_window, is_target_window, target_context_key
+from codex_dictation_targeting import (
+    APP_PID,
+    RecordingTarget,
+    fg_info,
+    focus_window,
+    is_target_window,
+    target_context_key,
+)
 from codex_dictation_utils import append_history, normalize_text
 
 RELEASES_URL = "https://github.com/PHJ2000/voicepad/releases"
+
+
 def hotkey_display_text(value: str) -> str:
     parts = [part for part in (value or "").split("+") if part]
     formatted: list[str] = []
     for part in parts:
         lowered = part.lower()
-        if lowered == "ctrl":
-            formatted.append("Ctrl")
-        elif lowered == "alt":
-            formatted.append("Alt")
-        elif lowered == "shift":
-            formatted.append("Shift")
-        elif lowered == "win":
-            formatted.append("Win")
-        elif re.fullmatch(r"f\d{1,2}", lowered):
-            formatted.append(lowered.upper())
-        elif len(lowered) == 1:
+        if len(lowered) == 1 or re.fullmatch(r"f\d{1,2}", lowered):
             formatted.append(lowered.upper())
         else:
             formatted.append(lowered.capitalize())
@@ -202,16 +206,11 @@ class AppRuntimeMixin:
         self.target.set("Target: focused terminal or input field")
 
     def bootstrap_after_launch(self):
-        self.minimize_after_startup()
         self.restore_launch_target_after_startup()
         self.refresh_status()
         self.register_hotkeys()
         self.sync_listener()
         self.log("Ready")
-
-    def minimize_after_startup(self):
-        self.log("Startup minimize skipped")
-        return
 
     def ensure_window_visible_on_startup(self):
         if not self.show_window:
@@ -325,6 +324,30 @@ class AppRuntimeMixin:
         self.sync_listener()
         return True
 
+    def _save_audio_values(self, values):
+        for key, value in values.items():
+            setattr(self.s, key, value)
+            if key in self.vars:
+                self.vars[key].set(str(value))
+        save_settings(self.s)
+        self.listen.s = self.s
+        self.rec.s = self.s
+
+    def apply_audio_preset(self):
+        preset = normalize_audio_preset_value(self.vars["audio_preset"].get())
+        self.s.audio_preset = preset
+        self.vars["audio_preset"].set(audio_preset_label(preset))
+        self._save_audio_values(AUDIO_PRESET_VALUES.get(preset, {}))
+        self.refresh_status()
+        self.refresh_audio_status()
+        self.log(f"Audio preset applied: {audio_preset_label(preset)}")
+
+    def _update_always_listen_tuning(self, changes):
+        self._save_audio_values(changes)
+        self.listen.reset_tuning_stats()
+        self.refresh_audio_status()
+        self.refresh_tuning_status()
+
     def apply_always_listen_tuning(self):
         suggestion = self.listen.tuning_snapshot()
         if not suggestion.ready:
@@ -337,32 +360,14 @@ class AppRuntimeMixin:
             "auto_stop_silence_seconds": self.s.auto_stop_silence_seconds,
         }
         self.last_always_listen_tuning_backup = backup
-        for key, value in suggestion.changes.items():
-            setattr(self.s, key, value)
-            if key in self.vars:
-                self.vars[key].set(str(value))
-        save_settings(self.s)
-        self.listen.s = self.s
-        self.rec.s = self.s
-        self.listen.reset_tuning_stats()
-        self.refresh_audio_status()
-        self.refresh_tuning_status()
+        self._update_always_listen_tuning(suggestion.changes)
         self.log(f"Applied always-listen tuning: {suggestion.describe_changes()}")
 
     def revert_always_listen_tuning(self):
         if not self.last_always_listen_tuning_backup:
             self.log("Always-listen tuning revert skipped: no previous tuning snapshot")
             return
-        for key, value in self.last_always_listen_tuning_backup.items():
-            setattr(self.s, key, value)
-            if key in self.vars:
-                self.vars[key].set(str(value))
-        save_settings(self.s)
-        self.listen.s = self.s
-        self.rec.s = self.s
-        self.listen.reset_tuning_stats()
-        self.refresh_audio_status()
-        self.refresh_tuning_status()
+        self._update_always_listen_tuning(self.last_always_listen_tuning_backup)
         self.log("Reverted last always-listen tuning suggestion")
         self.last_always_listen_tuning_backup = None
 

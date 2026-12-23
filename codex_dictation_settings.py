@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import json
-import os
 import math
-from uuid import uuid4
+import os
 import re
 import shutil
 import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from uuid import uuid4
 
 from voicepad_storage import write_text
 
@@ -68,13 +68,6 @@ LEGACY_HISTORY_PATH = LEGACY_ROOT / HISTORY_FILENAME
 LEGACY_LOG_PATH = LEGACY_ROOT / LOG_FILENAME
 AI_PREFETCH_CACHE_SIZE = 3
 DEFAULT_LLM_MODEL = "gemma3:4b"
-APP_HOTKEY_FIELDS = (
-    "always_listen_hotkey",
-    "record_hotkey",
-    "paste_last_hotkey",
-    "toggle_output_hotkey",
-    "toggle_enter_hotkey",
-)
 DEFAULT_APP_HOTKEYS = {
     "always_listen_hotkey": "f7",
     "record_hotkey": "f8",
@@ -89,12 +82,6 @@ APP_HOTKEY_LABELS = {
     "toggle_output_hotkey": "출력 모드 전환",
     "toggle_enter_hotkey": "Enter 전환",
 }
-LAUNCHER_HOTKEY_FIELDS = (
-    "launcher_toggle_hotkey",
-    "launcher_show_hotkey",
-    "launcher_hide_hotkey",
-    "launcher_exit_hotkey",
-)
 DEFAULT_LAUNCHER_HOTKEYS = {
     "launcher_toggle_hotkey": "f1",
     "launcher_show_hotkey": "f2",
@@ -133,7 +120,6 @@ HOTKEY_KEY_ALIASES = {
     "pgdn": "pagedown",
     "spacebar": "space",
 }
-ALL_CONFIGURABLE_HOTKEY_FIELDS = APP_HOTKEY_FIELDS + LAUNCHER_HOTKEY_FIELDS
 
 
 def display_path(path: Path | str, *, base: Path | None = None) -> str:
@@ -405,28 +391,26 @@ def normalize_hotkey_value(value: str | None, *, fallback: str = "") -> str:
     return ""
 
 
-def app_hotkey_items(settings: Settings) -> tuple[dict[str, str], ...]:
+def _hotkey_items(
+    settings: Settings, defaults: dict[str, str], labels: dict[str, str],
+) -> tuple[dict[str, str], ...]:
     return tuple(
         {
             "field": field,
-            "label": APP_HOTKEY_LABELS[field],
-            "value": normalize_hotkey_value(getattr(settings, field, ""), fallback=DEFAULT_APP_HOTKEYS[field]),
-            "default": DEFAULT_APP_HOTKEYS[field],
+            "label": labels[field],
+            "value": normalize_hotkey_value(getattr(settings, field, ""), fallback=default),
+            "default": default,
         }
-        for field in APP_HOTKEY_FIELDS
+        for field, default in defaults.items()
     )
+
+
+def app_hotkey_items(settings: Settings) -> tuple[dict[str, str], ...]:
+    return _hotkey_items(settings, DEFAULT_APP_HOTKEYS, APP_HOTKEY_LABELS)
 
 
 def launcher_hotkey_items(settings: Settings) -> tuple[dict[str, str], ...]:
-    return tuple(
-        {
-            "field": field,
-            "label": LAUNCHER_HOTKEY_LABELS[field],
-            "value": normalize_hotkey_value(getattr(settings, field, ""), fallback=DEFAULT_LAUNCHER_HOTKEYS[field]),
-            "default": DEFAULT_LAUNCHER_HOTKEYS[field],
-        }
-        for field in LAUNCHER_HOTKEY_FIELDS
-    )
+    return _hotkey_items(settings, DEFAULT_LAUNCHER_HOTKEYS, LAUNCHER_HOTKEY_LABELS)
 
 
 def hotkey_items(settings: Settings) -> tuple[dict[str, str], ...]:
@@ -445,24 +429,8 @@ def hotkey_conflicts(settings: Settings) -> dict[str, tuple[str, ...]]:
 
 
 def _normalize_configured_hotkeys(settings: Settings) -> None:
-    for field in APP_HOTKEY_FIELDS:
-        setattr(
-            settings,
-            field,
-            normalize_hotkey_value(
-                getattr(settings, field, ""),
-                fallback=DEFAULT_APP_HOTKEYS[field],
-            ),
-        )
-    for field in LAUNCHER_HOTKEY_FIELDS:
-        setattr(
-            settings,
-            field,
-            normalize_hotkey_value(
-                getattr(settings, field, ""),
-                fallback=DEFAULT_LAUNCHER_HOTKEYS[field],
-            ),
-        )
+    for item in hotkey_items(settings):
+        setattr(settings, item["field"], item["value"])
 
 
 def normalize_audio_profile_name(value: str | None) -> str:

@@ -244,25 +244,13 @@ class AlwaysListen:
         self.log = log
         self.on_audio = on_audio
         self.target_active = target_active
-        self.segment_target = None
         self.stream = None
         self.on = False
         self.lock = threading.Lock()
         self.pre = deque()
-        self.pre_n = 0
-        self.chunks = []
-        self.n = 0
         self.trailing_silence = deque()
-        self.trailing_silence_n = 0
-        self.last_voice = 0.0
-        self.noise_floor = max(self.s.trim_threshold * 0.8, 0.003)
-        self.voice_hits = 0
-        self.last_rms = 0.0
-        self.last_peak = 0.0
-        self.last_threshold = 0.0
-        self.last_voice_detected = False
-        self.last_updated = 0.0
         self.tuning_stats = AlwaysListenTuningStats()
+        self.reset()
 
     def start(self):
         if self.on:

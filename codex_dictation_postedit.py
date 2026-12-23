@@ -3,12 +3,16 @@ from __future__ import annotations
 import difflib
 import json
 import time
-import urllib.parse
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 
-from codex_dictation_settings import Settings, normalize_language_value, resolve_llm_model
+from codex_dictation_settings import (
+    Settings,
+    normalize_language_value,
+    resolve_llm_model,
+)
 from codex_dictation_utils import normalize_text
 
 
@@ -19,6 +23,9 @@ class AICorrectionPrefetchEntry:
     signature: tuple[str, str, str, bool] = ("", "", "", False)
     outcome: str = "corrected"
 
+    def matches(self, source_key: str, signature: tuple[str, str, str, bool]) -> bool:
+        return self.signature == signature and normalize_text(self.source_text) == source_key
+
 
 @dataclass
 class AICorrectionPrefetchState:
@@ -26,6 +33,15 @@ class AICorrectionPrefetchState:
     active_source_text: str = ""
     in_flight: bool = False
     job_id: int = 0
+
+    def take(self, source_key: str, signature: tuple[str, str, str, bool]) -> tuple[str, str] | None:
+        """Consume the newest match while the caller holds the prefetch lock."""
+        for idx in range(len(self.entries) - 1, -1, -1):
+            entry = self.entries[idx]
+            if entry.matches(source_key, signature):
+                del self.entries[idx]
+                return entry.outcome, entry.corrected_text
+        return None
 
 
 def conservative_postedit_prompt(text: str, language: str, strict: bool = False) -> str:

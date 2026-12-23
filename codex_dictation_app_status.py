@@ -2,21 +2,19 @@ from __future__ import annotations
 
 import threading
 import time
+import tkinter as tk
 from datetime import datetime
 
-import tkinter as tk
-
-from codex_dictation_postedit import AICorrectionPrefetchEntry, AICorrectionPrefetchState
+from codex_dictation_postedit import (
+    AICorrectionPrefetchEntry,
+    AICorrectionPrefetchState,
+)
 from codex_dictation_settings import (
     AI_PREFETCH_CACHE_SIZE,
-    AUDIO_PRESET_VALUES,
-    audio_preset_label,
     llm_profile_label,
-    normalize_audio_preset_value,
     normalize_language_value,
     normalize_llm_profile_value,
     resolve_llm_model,
-    save_settings,
 )
 from codex_dictation_utils import append_app_log, normalize_text, short_log_text
 
@@ -62,22 +60,6 @@ class AppStatusMixin:
     def _set_llm_status(self, kind: str, detail: str = ""):
         self._set_stringvar_safe(self.llm_status, self._llm_status_text(kind, detail))
 
-    def apply_audio_preset(self):
-        preset = normalize_audio_preset_value(self.vars["audio_preset"].get())
-        self.s.audio_preset = preset
-        self.vars["audio_preset"].set(audio_preset_label(preset))
-        values = AUDIO_PRESET_VALUES.get(preset, {})
-        for key, value in values.items():
-            setattr(self.s, key, value)
-            if key in self.vars:
-                self.vars[key].set(str(value))
-        save_settings(self.s)
-        self.rec.s = self.s
-        self.listen.s = self.s
-        self.refresh_status()
-        self.refresh_audio_status()
-        self.log(f"Audio preset applied: {audio_preset_label(preset)}")
-
     def next_ai_correction_trace(self) -> str:
         self.ai_correction_seq += 1
         return f"AI-CORR-{self.ai_correction_seq:04d}"
@@ -91,17 +73,7 @@ class AppStatusMixin:
         source_key = normalize_text(source_text)
         current_signature = self._prefetch_model_signature()
         with self.ai_prefetch_lock:
-            for idx in range(len(self.ai_prefetch.entries) - 1, -1, -1):
-                entry = self.ai_prefetch.entries[idx]
-                if entry.signature != current_signature:
-                    continue
-                if normalize_text(entry.source_text) != source_key:
-                    continue
-                corrected = entry.corrected_text
-                outcome = entry.outcome
-                del self.ai_prefetch.entries[idx]
-                return outcome, corrected
-        return "", ""
+            return self.ai_prefetch.take(source_key, current_signature) or ("", "")
 
     def _await_ai_prefetch(self, source_text: str, timeout_seconds: float) -> tuple[str, str]:
         source_key = normalize_text(source_text)
@@ -109,16 +81,9 @@ class AppStatusMixin:
         deadline = time.time() + max(0.0, timeout_seconds)
         while time.time() <= deadline:
             with self.ai_prefetch_lock:
-                for idx in range(len(self.ai_prefetch.entries) - 1, -1, -1):
-                    entry = self.ai_prefetch.entries[idx]
-                    if entry.signature != current_signature:
-                        continue
-                    if normalize_text(entry.source_text) != source_key:
-                        continue
-                    corrected = entry.corrected_text
-                    outcome = entry.outcome
-                    del self.ai_prefetch.entries[idx]
-                    return outcome, corrected
+                result = self.ai_prefetch.take(source_key, current_signature)
+                if result is not None:
+                    return result
                 same_in_flight = self.ai_prefetch.in_flight and normalize_text(self.ai_prefetch.active_source_text) == source_key
             if not same_in_flight:
                 return "", ""
@@ -146,7 +111,7 @@ class AppStatusMixin:
         with self.ai_prefetch_lock:
             current = self.ai_prefetch
             source_key = normalize_text(source)
-            if any(entry.signature == signature and normalize_text(entry.source_text) == source_key for entry in current.entries):
+            if any(entry.matches(source_key, signature) for entry in current.entries):
                 return
             if normalize_text(current.active_source_text) == source_key and current.in_flight:
                 return
@@ -175,31 +140,19 @@ class AppStatusMixin:
                 self.ai_prefetch = AICorrectionPrefetchState(entries=list(current.entries), job_id=current.job_id)
                 self.log(f"{trace_id} | 정정 후보 무효화")
                 return
-            entries = [entry for entry in current.entries if not (entry.signature == signature and normalize_text(entry.source_text) == source_key)]
-            if corrected and normalize_text(corrected) != source_key:
-                entries.append(
-                    AICorrectionPrefetchEntry(
-                        source_text=source_text,
-                        corrected_text=corrected,
-                        signature=signature,
-                        outcome="corrected",
-                    )
-                )
-                entries = entries[-AI_PREFETCH_CACHE_SIZE:]
-                self.ai_prefetch = AICorrectionPrefetchState(entries=entries, job_id=job_id)
-                self.log(f"{trace_id} | 정정 후보 저장 완료")
-            elif corrected and normalize_text(corrected) == source_key:
-                entries.append(
-                    AICorrectionPrefetchEntry(
-                        source_text=source_text,
-                        corrected_text=source_text,
-                        signature=signature,
-                        outcome="same",
-                    )
-                )
-                entries = entries[-AI_PREFETCH_CACHE_SIZE:]
-                self.ai_prefetch = AICorrectionPrefetchState(entries=entries, job_id=job_id)
-                self.log(f"{trace_id} | 정정 후보 저장 완료 (same)")
-            else:
+            if not corrected:
                 self.ai_prefetch = AICorrectionPrefetchState(entries=list(current.entries), job_id=job_id)
                 self.log(f"{trace_id} | 정정 후보 없음")
+                return
+            same = normalize_text(corrected) == source_key
+            entries = [entry for entry in current.entries if not entry.matches(source_key, signature)]
+            entries.append(
+                AICorrectionPrefetchEntry(
+                    source_text=source_text,
+                    corrected_text=source_text if same else corrected,
+                    signature=signature,
+                    outcome="same" if same else "corrected",
+                )
+            )
+            self.ai_prefetch = AICorrectionPrefetchState(entries=entries[-AI_PREFETCH_CACHE_SIZE:], job_id=job_id)
+            self.log(f"{trace_id} | 정정 후보 저장 완료" + (" (same)" if same else ""))
