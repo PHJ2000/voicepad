@@ -35,7 +35,7 @@ from .editor import TranscriptEditor
 from .recovery import Recovery
 from .session import Session
 from .settings import show_settings
-from .visuals import CSS, Waveform, box, button, label, margin
+from .visuals import CSS, Waveform, box, button, label, margin, show_message
 from .wordbook import Wordbook, show_original
 
 
@@ -297,8 +297,7 @@ class Desk(Adw.ApplicationWindow):
         return self.editor.changed
 
     def warn(self, text=""):
-        self.warning.set_text(text)
-        self.warning.set_visible(bool(text))
+        show_message(self.warning, text)
 
     def notice(self, text):
         self.overlay.add_toast(
@@ -494,8 +493,9 @@ class Desk(Adw.ApplicationWindow):
                     "입력음이 거의 없어요. 마이크와 음소거 상태를 확인하세요."
                 )
         elif event == "draft":
-            self.preview.set_text("미리 보기  ·  " + args[0][-170:])
-            self.preview.set_visible(bool(args[0]))
+            show_message(
+                self.preview, "미리 보기  ·  " + args[0][-170:] if args[0] else ""
+            )
         elif event == "progress":
             item = args[0]
             self.info.set_text(

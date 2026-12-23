@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from gi.repository import GLib
 
 from .drafts import DraftFile
+from .visuals import show_message
 
 FAILED = "임시 보관 실패"
 WARNING = "임시본을 갱신하지 못했어요. 본문을 직접 저장하고 보관 폴더를 확인하세요."
@@ -22,8 +23,7 @@ class Recovery:
         editor.buf.connect("changed", self.changed)
 
     def status(self, message):
-        self.editor.draft.set_text(message)
-        self.editor.draft.set_visible(bool(message))
+        show_message(self.editor.draft, message)
 
     def start(self, *, startup=False):
         if self.store:

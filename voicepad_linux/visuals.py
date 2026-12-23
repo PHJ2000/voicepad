@@ -40,6 +40,12 @@ def label(text, cls=None, *, expand=False, wrap=False):
     return widget
 
 
+def show_message(widget, text):
+    """Keep the visibility of a transient label in sync with its contents."""
+    widget.set_text(text)
+    widget.set_visible(bool(text))
+
+
 def box(*children, gap=10, column=False, **props):
     b = Gtk.Box(
         orientation=Gtk.Orientation.VERTICAL if column else Gtk.Orientation.HORIZONTAL,
