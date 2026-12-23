@@ -28,11 +28,13 @@ from .core import (
 )
 from .devices import InputMenu, input_warning
 from .dialogs import LocalFiles, choose_caption_format
+from .dictionary import correct
 from .documents import SaveRequest
 from .editor import TranscriptEditor
 from .session import Session
 from .settings import show_settings
 from .visuals import CSS, Waveform, box, button, label, margin
+from .wordbook import Wordbook, show_original
 
 
 def dispatch(fn, *args):
@@ -103,7 +105,7 @@ class Desk(Adw.ApplicationWindow):
         self.loading = True
         self.files = LocalFiles()
         self.closed = False
-        self.last_text = ""
+        self.last_text = self.original = ""
         self.caption_file = self.cues = None
         self._build()
         self.connect("close-request", self.close_request)
@@ -135,6 +137,14 @@ class Desk(Adw.ApplicationWindow):
             hint="오디오·영상·자막 불러오기  Ctrl+O",
         )
         header.pack_start(self.file_btn)
+        self.book_btn = button(
+            "accessories-dictionary-symbolic",
+            "교정 사전",
+            self.wordbook,
+            cls="flat",
+            hint="선택한 표현 등록 또는 사전 관리  Ctrl+Shift+D",
+        )
+        header.pack_start(self.book_btn)
         self.options = button(
             "emblem-system-symbolic",
             "",
@@ -201,6 +211,14 @@ class Desk(Adw.ApplicationWindow):
         self.hero.add_css_class("vp-hero")
         content.append(self.hero)
 
+        self.original_btn = button(
+            "edit-find-symbolic",
+            "원문 보기",
+            self.show_original,
+            cls="flat",
+            hint="교정 전 마지막 녹음 확인 및 복사",
+        )
+        self.original_btn.set_visible(False)
         self.preview = label("", "vp-draft", wrap=True)
         self.preview.set_ellipsize(Pango.EllipsizeMode.START)
         self.preview.set_lines(2)
@@ -215,6 +233,7 @@ class Desk(Adw.ApplicationWindow):
             save_cues=self.save_cues,
             copy_last=self.copy_last,
             copy_text=self.copy_text,
+            original_btn=self.original_btn,
         )
         self.buf, self.text, self.info = (
             self.editor.buf,
@@ -245,7 +264,12 @@ class Desk(Adw.ApplicationWindow):
         try:
             self.prefs.save()
         except OSError:
-            self.notice("설정을 저장하지 못했어요. 이번 실행에만 적용합니다.")
+            message = "설정을 저장하지 못했어요. 이번 실행에만 적용합니다."
+            dialog = self.get_visible_dialog()
+            if isinstance(dialog, Adw.PreferencesDialog):
+                dialog.add_toast(Adw.Toast(title=message))
+            else:
+                self.notice(message)
 
     def refresh(self):
         if self.refreshing:
@@ -321,7 +345,15 @@ class Desk(Adw.ApplicationWindow):
 
     def _state(self, state):
         idle = state == "idle"
-        for w in (self.input, self.file_btn, self.options, self.language, self.rescan):
+        for w in (
+            self.input,
+            self.file_btn,
+            self.book_btn,
+            self.original_btn,
+            self.options,
+            self.language,
+            self.rescan,
+        ):
             w.set_sensitive(idle)
         self.toggle_btn.set_sensitive(state not in ("finishing", "file"))
         self.abort_btn.set_visible(not idle)
@@ -436,9 +468,14 @@ class Desk(Adw.ApplicationWindow):
                 self.present()
         elif event == "text":
             text, duration, latency, reason, auto = args
-            self.accept_recording(text)
+            raw = text
+            changes = 0
+            if reason == "stop" and self.prefs.corrections_enabled:
+                text, changes = correct(raw, self.prefs.corrections)
+            self.accept_recording(text, original=raw if changes else "")
+            details = f"   ·   {changes}곳 교정" if changes else ""
             self.info.set_text(
-                f"녹음 {duration:.1f}초   ·   종료 후 {latency:.2f}초   ·   {len(text):,}자 추가"
+                f"녹음 {duration:.1f}초   ·   종료 후 {latency:.2f}초   ·   {len(text):,}자 추가{details}"
             )
             if reason == "limit":
                 self.warn("10분에 도달해 녹음을 마쳤어요. 본문을 확인하세요.")
@@ -449,8 +486,20 @@ class Desk(Adw.ApplicationWindow):
             elif not self.is_active():
                 self.present()
 
-    def accept_recording(self, text):
+    def wordbook(self):
+        if self.session.state != "idle" or self.get_visible_dialog() or self.asking:
+            return
+        selection = self.get_text(True) if self.buf.get_has_selection() else ""
+        Wordbook(self.prefs, self.persist, selection).present(self)
+
+    def show_original(self):
+        if self.original and self.session.state == "idle" and not self.asking:
+            show_original(self, self.original, self.copy)
+
+    def accept_recording(self, text, *, original=""):
         self.append_text(text)
+        self.original = original
+        self.original_btn.set_visible(bool(original))
         self.last_text = text
         self.editor.last_btn.set_visible(True)
 
@@ -467,8 +516,9 @@ class Desk(Adw.ApplicationWindow):
 
     def clear_text(self):
         self.editor.clear_text()
+        self.original_btn.set_visible(False)
         self.cues = self.caption_file = None
-        self.last_text = ""
+        self.last_text = self.original = ""
         self.info.set_text("본문을 비웠어요. Ctrl+Z로 되돌릴 수 있어요.")
 
     def get_text(self, selected=False):
@@ -641,6 +691,7 @@ class App(Adw.Application):
             ("open", "load_file", ["<Control>o"]),
             ("copy", "copy_text", ["<Control><Shift>c"]),
             ("last", "copy_last", ["<Control><Shift>l"]),
+            ("wordbook", "wordbook", ["<Control><Shift>d"]),
             ("options", "settings", ["<Control>comma"]),
             ("quit", "close", ["<Control>q"]),
         ]:

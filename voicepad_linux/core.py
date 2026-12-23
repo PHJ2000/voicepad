@@ -7,10 +7,12 @@ import math
 import os
 import sys
 from array import array
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from voicepad_storage import write_text
+
+from .dictionary import Rules, read_rules
 
 ROOT = Path(__file__).resolve().parent.parent
 RATE = 16_000
@@ -65,6 +67,8 @@ class Preferences:
     auto_copy: bool = False
     live: bool = True
     words: str = ""
+    corrections_enabled: bool = True
+    corrections: Rules = field(default=(), repr=False)
 
     @classmethod
     def load(cls) -> Preferences:
@@ -75,21 +79,22 @@ class Preferences:
             return prefs
         if not isinstance(raw, dict):
             return prefs
-        for field, choices in (
+        for key, choices in (
             ("language", LANGUAGES),
             ("profile", PROFILES),
             ("device", DEVICES),
         ):
-            value = raw.get(field)
+            value = raw.get(key)
             if isinstance(value, str) and value in choices:
-                setattr(prefs, field, value)
-        for field in ("live", "auto_copy"):
-            if isinstance(raw.get(field), bool):
-                setattr(prefs, field, raw[field])
-        for field, limit in (("source", 512), ("words", 180)):
-            value = raw.get(field)
+                setattr(prefs, key, value)
+        for key in ("live", "auto_copy", "corrections_enabled"):
+            if isinstance(raw.get(key), bool):
+                setattr(prefs, key, raw[key])
+        for key, limit in (("source", 512), ("words", 180)):
+            value = raw.get(key)
             if isinstance(value, str) and value.isprintable() and len(value) <= limit:
-                setattr(prefs, field, value.strip())
+                setattr(prefs, key, value.strip())
+        prefs.corrections = read_rules(raw.get("corrections"))
         return prefs
 
     def save(self) -> None:

@@ -12,7 +12,16 @@ from .visuals import box, button, label, margin
 
 class TranscriptEditor:
     def __init__(
-        self, content, engine, *, clear_text, save_text, save_cues, copy_last, copy_text
+        self,
+        content,
+        engine,
+        *,
+        clear_text,
+        save_text,
+        save_cues,
+        copy_last,
+        copy_text,
+        original_btn,
     ):
         self.text = Gtk.TextView(
             wrap_mode=Gtk.WrapMode.WORD_CHAR,
@@ -93,7 +102,7 @@ class TranscriptEditor:
             wrap=True,
         )
         self.info.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
-        content.append(self.info)
+        content.append(box(self.info, original_btn, gap=6))
         self.save_btn = button(
             "document-save-symbolic",
             "저장",

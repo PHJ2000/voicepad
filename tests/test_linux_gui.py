@@ -52,6 +52,76 @@ class DeskTests(unittest.TestCase):
         desk.buf.undo()
         self.assertEqual(desk.get_text(), "기존 본문")
 
+    def test_spelling_applies_once_to_regular_recording_and_copy(self):
+        desk = self.desk
+        desk.prefs.corrections = (("소리 이음", "소리이음"), ("소리이음", "연주"))
+        desk.append_text("처음 소리 이음")
+        with patch.object(desk, "copy") as copy:
+            desk.on_session("draft", "소리 이음")
+            self.assertEqual(desk.get_text(), "처음 소리 이음")
+            desk.on_session("text", "소리 이음을 연주해요", 4.5, 0.3, "stop", True)
+            copy.assert_called_once_with("소리이음을 연주해요", automatic=True)
+        self.assertEqual(desk.get_text(), "처음 소리 이음\n소리이음을 연주해요")
+        self.assertIn("1곳 교정", desk.info.get_text())
+        self.assertEqual(desk.original, "소리 이음을 연주해요")
+        self.assertTrue(desk.original_btn.get_visible())
+        desk.buf.undo()
+        self.assertEqual(desk.get_text(), "처음 소리 이음")
+        desk.clear_text()
+        self.assertEqual(desk.original, "")
+        self.assertFalse(desk.original_btn.get_visible())
+
+    def test_disabled_recovered_and_subtitle_text_stay_literal(self):
+        from voicepad_captions import Cue
+
+        desk = self.desk
+        desk.prefs.corrections = (("한 글", "한글"),)
+        desk.prefs.corrections_enabled = False
+        desk.on_session("text", "한 글", 1, 0.2, "stop", False)
+        desk.prefs.corrections_enabled = True
+        desk.on_session("recovered", "한 글", "인식이 중단됐어요.")
+        desk.on_session("text", "한 글", 1, 0.2, "disconnected", False)
+        desk.on_session("text", "한 글", 1, 0.2, "limit", False)
+        desk.accept_file([Cue(0, 900, "한 글")], Path("한글.wav"), 0)
+        self.assertEqual(desk.get_text(), "\n".join(["한 글"] * 5))
+        self.assertFalse(desk.original_btn.get_visible())
+
+    def test_no_spelling_modal_while_recording(self):
+        desk = self.desk
+        desk.accept_recording("한글", original="한 글")
+        desk.session.state = "recording"
+        desk.on_session("state", "recording")
+        desk.wordbook()
+        desk.show_original()
+        self.assertFalse(desk.original_btn.get_sensitive())
+        self.assertFalse(desk.book_btn.get_sensitive())
+        self.assertIsNone(desk.get_visible_dialog())
+
+    def test_wordbook_add_edit_pause_and_conflict(self):
+        from voicepad_linux.wordbook import Wordbook
+
+        desk = self.desk
+        with patch.object(desk, "persist") as persist:
+            book = Wordbook(desk.prefs, persist, " 보이스 패드 ")
+            self.assertEqual(book.heard.get_text(), "보이스 패드")
+            book.written.set_text("Voicepad <PC>")
+            book.apply.emit("clicked")
+            self.assertEqual(
+                desk.prefs.corrections, (("보이스 패드", "Voicepad <PC>"),)
+            )
+            book.heard.set_text("보이스 패드")
+            book.written.set_text("VP")
+            book.apply.emit("clicked")
+            self.assertIn("이미", book.feedback.get_text())
+            book.rows[0].emit("activated")
+            self.assertEqual(book.written.get_text(), "Voicepad <PC>")
+            book.written.set_text("Voicepad")
+            book.apply.emit("clicked")
+            book.enabled.set_active(False)
+            self.assertFalse(desk.prefs.corrections_enabled)
+            self.assertEqual(desk.prefs.corrections, (("보이스 패드", "Voicepad"),))
+            self.assertEqual(persist.call_count, 3)
+
     def test_late_save_keeps_new_recognition_unsaved(self):
         desk = self.desk
         desk.append_text("먼저 입력한 본문")
