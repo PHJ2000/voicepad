@@ -109,6 +109,12 @@ class Client:
     def _stale(self, task):
         return self.closing or task.token <= self.cancelled
 
+    def _superseded(self, task):
+        # The preview may have already left the queue when a newer clip arrives.
+        # Never interrupt a final clip, and never hold the lock during model I/O.
+        with self.cv:
+            return self._stale(task) or (task.draft and bool(self.queue))
+
     def _setup(self, task, cpu_only):
         prefs = task.prefs
         sig = (prefs.profile, prefs.device)
@@ -161,16 +167,17 @@ class Client:
             )
             return
         for retry_cpu in [False, True] if task.prefs.device == "auto" else [False]:
-            if self._stale(task):
+            if self._superseded(task):
                 return
             try:
                 self._setup(task, retry_cpu)
-                if task.op == "warm" or self._stale(task):
+                if task.op == "warm" or self._superseded(task):
                     return
                 task.send(self.proc.stdin)
                 while True:
                     data = receive_result(self.proc.stdout, task.op)
-                    if self._stale(task):
+                    # Consume the reply even if the preview is no longer useful.
+                    if self._superseded(task):
                         return
                     event = data["event"]
                     self.emit(task, event, data)
