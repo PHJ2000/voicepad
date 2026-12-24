@@ -189,6 +189,7 @@ def main():
         *(SOURCE / "voicepad_linux").glob("*.py"),
         SOURCE / "voicepad_linux/models.json",
         SOURCE / "voicepad_linux/icon.svg",
+        SOURCE / "voicepad_linux/panel.js",
         SOURCE / "LICENSE",
         SOURCE / "example-captions.json",
         SOURCE / "STUDIO.md",

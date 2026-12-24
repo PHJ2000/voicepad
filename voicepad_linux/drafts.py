@@ -9,7 +9,7 @@ from pathlib import Path
 
 from voicepad_storage import write_text
 
-from .core import PREVIEW
+from .core import BETA, PREVIEW
 
 MAX_BYTES = 4 * 1024 * 1024
 
@@ -18,7 +18,12 @@ def draft_path() -> Path:
     root = Path(os.environ.get("XDG_STATE_HOME", ""))
     if not root.is_absolute():
         root = Path.home() / ".local/state"
-    return root / "voicepad" / ("preview" if PREVIEW else "ubuntu") / "text.draft"
+    return (
+        root
+        / "voicepad"
+        / ("beta" if BETA else "preview" if PREVIEW else "ubuntu")
+        / "text.draft"
+    )
 
 
 class DraftFile:

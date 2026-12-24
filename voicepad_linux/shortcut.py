@@ -18,13 +18,17 @@ NAME = "Voicepad · 받아쓰기"
 COMMAND = shlex.join([str(ROOT / "voicepad"), "--toggle"])
 
 
-def _open():
-    if PREVIEW:
-        raise RuntimeError("미리 실행 중에는 전역 단축키를 변경할 수 없어요.")
+def manager_settings():
     schemas = Gio.SettingsSchemaSource.get_default()
     if not all(schemas.lookup(k, True) for k in (MANAGER, CUSTOM)):
         raise RuntimeError("GNOME 사용자 단축키를 사용할 수 없어요.")
-    return Gio.Settings.new(MANAGER), Gio.Settings.new_with_path(CUSTOM, SLOT)
+    return Gio.Settings.new(MANAGER)
+
+
+def _open():
+    if PREVIEW:
+        raise RuntimeError("미리 실행 중에는 전역 단축키를 변경할 수 없어요.")
+    return manager_settings(), Gio.Settings.new_with_path(CUSTOM, SLOT)
 
 
 def active():
@@ -40,18 +44,18 @@ def active():
         return False
 
 
-def occupied(manager):
+def occupied(manager, binding=SHORTCUT, skip=SLOT):
     from gi.repository import Gtk
 
     def same(a):
         return (
             isinstance(a, str)
             and a
-            and Gtk.accelerator_parse(a) == Gtk.accelerator_parse(SHORTCUT)
+            and Gtk.accelerator_parse(a) == Gtk.accelerator_parse(binding)
         )
 
     for path in manager[FIELD]:
-        if path != SLOT and same(Gio.Settings.new_with_path(CUSTOM, path)["binding"]):
+        if path != skip and same(Gio.Settings.new_with_path(CUSTOM, path)["binding"]):
             return True
     src = Gio.SettingsSchemaSource.get_default()
     for name in (

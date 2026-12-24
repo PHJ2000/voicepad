@@ -1,0 +1,16 @@
+#!/bin/sh
+# Launch from an unpacked beta without changing the installed Voicepad.
+set -eu
+app=$(dirname "$(readlink -f "$0")")
+case "$#" in
+    0) set -- setup ;;
+    1) ;;
+    *) echo 'voicepad-beta [setup|on|terminal-on|off|status|remove-panel]' >&2; exit 2 ;;
+esac
+case "$1" in
+    setup|on|terminal-on|off|status|panel|remove-panel|cancel|toggle|copy|insert|forget) ;;
+    editor) exec "$app/voicepad" --beta ;;
+    doctor) exec "$app/voicepad" --beta --doctor ;;
+    *) echo 'voicepad-beta [setup|on|terminal-on|off|status|remove-panel|doctor|editor]' >&2; exit 2 ;;
+esac
+exec "$app/voicepad" --beta --quick "$1"

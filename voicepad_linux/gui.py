@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import os
-import shutil
-import subprocess
 import threading
 
 import gi
@@ -19,6 +16,7 @@ from . import shortcut
 from .capture import InputProblem, sources
 from .core import (
     APP_ID,
+    BETA,
     KEY_LABEL,
     LANGUAGES,
     PREVIEW,
@@ -26,6 +24,7 @@ from .core import (
     Preferences,
     installed_models,
 )
+from .desktop import clipboard, dispatch
 from .devices import InputMenu, input_warning
 from .dialogs import LocalFiles, ask_close, ask_restore, choose_caption_format
 from .dictionary import correct
@@ -36,34 +35,6 @@ from .session import Session
 from .settings import show_settings
 from .visuals import CSS, RecordingControls, box, button, label, margin, show_message
 from .wordbook import Wordbook, show_original
-
-
-def dispatch(fn, *args):
-    def deliver():
-        fn(*args)
-        return GLib.SOURCE_REMOVE
-
-    GLib.idle_add(deliver)
-
-
-def clipboard(text):
-    """Keep a requested copy available after exit on Wayland, if wl-copy exists."""
-    tool = shutil.which("wl-copy")
-    if os.environ.get("WAYLAND_DISPLAY") and tool:
-        try:
-            # wl-copy detaches. Never put a transcript in the process arguments.
-            result = subprocess.run(
-                [tool, "--type", "text/plain;charset=utf-8"],
-                input=text.encode(),
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=2.5,
-                check=False,
-            )
-            return result.returncode == 0
-        except (OSError, subprocess.SubprocessError):
-            return False
-    return None
 
 
 def dropdown(values):
@@ -114,7 +85,8 @@ class Desk(Adw.ApplicationWindow):
         self.connect("close-request", self.close_request)
         self.loading = False
         self.refresh()
-        self.session.warm()
+        if not BETA:
+            self.session.warm()
         self.connect("notify::is-active", self._focus_changed)
         if self.prefs.keep_draft:
             saved = self.recovery.start(startup=True)
@@ -153,7 +125,11 @@ class Desk(Adw.ApplicationWindow):
         header.set_title_widget(
             Adw.WindowTitle(
                 title="Voicepad",
-                subtitle="미리 실행 · 설정 별도 보관" if PREVIEW else "로컬 받아쓰기",
+                subtitle="창 없이 쓰기 · 독립 베타"
+                if BETA
+                else "미리 실행 · 설정 별도 보관"
+                if PREVIEW
+                else "로컬 받아쓰기",
             )
         )
         self.file_btn = button(
@@ -261,6 +237,16 @@ class Desk(Adw.ApplicationWindow):
 
     def persist(self):
         try:
+            current = Preferences.load()
+            for key in (
+                "output",
+                "spoken",
+                "terminal",
+                "separate",
+                "single_line",
+                "replace_selection",
+            ):
+                setattr(self.prefs, key, getattr(current, key))
             self.prefs.save()
             return True
         except OSError:
@@ -590,7 +576,7 @@ class Desk(Adw.ApplicationWindow):
             installed_models(),
             persist=self.persist,
             update_keys=self.update_keys,
-            warm=self.session.warm,
+            warm=(lambda: None) if BETA else self.session.warm,
             set_draft=self.set_draft,
         )
 

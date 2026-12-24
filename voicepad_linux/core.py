@@ -28,15 +28,27 @@ PROFILES = {
     "large-v3": "정밀 · Large",
 }
 DEVICES = {"auto": "자동 선택", "cpu": "CPU 전용"}
-PREVIEW = os.environ.get("VOICEPAD_PREVIEW") == "1"
-APP_ID = "io.github.PHJ2000.Voicepad" + (".Preview" if PREVIEW else "")
+BETA = os.environ.get("VOICEPAD_BETA") == "1"
+PREVIEW = BETA or os.environ.get("VOICEPAD_PREVIEW") == "1"
+APP_ID = "io.github.PHJ2000.Voicepad" + (
+    ".Beta" if BETA else ".Preview" if PREVIEW else ""
+)
+OUTPUTS = {
+    "auto": "커서에 바로 입력",
+    "copy": "클립보드에만 복사",
+    "hold": "마지막 결과만 보관",
+}
 SHORTCUT = "<Control><Alt>v"
 KEY_LABEL = "Ctrl + Alt + V"
 
 
 def config_file() -> Path:
     base = Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config")
-    return base / "voicepad" / ("preview.json" if PREVIEW else "ubuntu.json")
+    return (
+        base
+        / "voicepad"
+        / ("beta.json" if BETA else "preview.json" if PREVIEW else "ubuntu.json")
+    )
 
 
 def installation() -> Path:
@@ -75,6 +87,12 @@ class Preferences:
     corrections_enabled: bool = True
     corrections: Rules = field(default=(), repr=False)
     boost: bool = False
+    output: str = "auto"
+    spoken: bool = False
+    replace_selection: bool = False
+    terminal: bool = False
+    separate: bool = True
+    single_line: bool = False
 
     @classmethod
     def load(cls) -> Preferences:
@@ -86,6 +104,7 @@ class Preferences:
         if not isinstance(raw, dict):
             return prefs
         for key, choices in (
+            ("output", OUTPUTS),
             ("language", LANGUAGES),
             ("profile", PROFILES),
             ("device", DEVICES),
@@ -93,7 +112,18 @@ class Preferences:
             value = raw.get(key)
             if isinstance(value, str) and value in choices:
                 setattr(prefs, key, value)
-        for key in ("live", "auto_copy", "corrections_enabled", "keep_draft", "boost"):
+        for key in (
+            "live",
+            "auto_copy",
+            "corrections_enabled",
+            "keep_draft",
+            "boost",
+            "spoken",
+            "terminal",
+            "separate",
+            "single_line",
+            "replace_selection",
+        ):
             if isinstance(raw.get(key), bool):
                 setattr(prefs, key, raw[key])
         for key, limit in (("source", 512), ("words", 180)):

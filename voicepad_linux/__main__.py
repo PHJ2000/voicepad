@@ -52,9 +52,16 @@ def main():
     args = sys.argv[1:]
     if args in (["--help"], ["-h"]):
         print(
-            "voicepad [--preview] [--toggle | --cancel | --studio | --doctor | --transcribe-file FILE ...]"
+            "voicepad [--preview | --beta] [--quick ACTION | --toggle | --cancel | --studio | --doctor | --transcribe-file FILE ...]"
+        )
+        print(
+            "--quick setup | on | terminal-on | off | status | toggle | cancel | copy | insert | forget | stop | panel | remove-panel"
         )
         return 0
+    if args[:1] == ["--quick"]:
+        from .quick import run
+
+        return run(args[1:])
     if args == ["--doctor"]:
         return doctor()
     if PREVIEW and not python_path().is_file():

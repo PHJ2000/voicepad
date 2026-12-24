@@ -11,7 +11,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk
 
 from . import shortcut
-from .core import DEVICES, KEY_LABEL, PREVIEW, PROFILES, ROOT, Preferences
+from .core import BETA, DEVICES, KEY_LABEL, PREVIEW, PROFILES, ROOT, Preferences
 
 
 def show_settings(
@@ -92,7 +92,21 @@ def show_settings(
         sensitive=not PREVIEW,
         active=shortcut.active(),
     )
-    group.add(key)
+    if BETA:
+        from .quick_keys import launcher
+
+        quick = Adw.ActionRow(
+            title="창 없이 쓰기",
+            subtitle="전역 단축키 · 커서 입력 · 터미널 연결",
+            activatable=True,
+        )
+        quick.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
+        quick.connect(
+            "activated", lambda *_: subprocess.Popen([*launcher(), "--quick", "setup"])
+        )
+        group.add(quick)
+    else:
+        group.add(key)
 
     def change_key(*_):
         if key.get_active() == shortcut.active():
@@ -108,7 +122,7 @@ def show_settings(
     switch(
         group,
         "auto_copy",
-        "녹음 종료 후 자동 복사",
+        "편집기에서 녹음 종료 후 자동 복사" if BETA else "녹음 종료 후 자동 복사",
         "이번에 받아쓴 글로 클립보드를 바꿉니다. 클립보드 관리자가 기록을 저장할 수 있어요.",
     )
     group = Adw.PreferencesGroup(

@@ -4,6 +4,9 @@ app=$(dirname "$(readlink -f "$0")")
 if [ "${1:-}" = --preview ]; then
     export VOICEPAD_PREVIEW=1
     shift
+elif [ "${1:-}" = --beta ]; then
+    export VOICEPAD_BETA=1
+    shift
 fi
 export PYTHONDONTWRITEBYTECODE=1
 export VOICEPAD_APP_ROOT="$app"
