@@ -16,11 +16,49 @@ from codex_dictation_commands import (
 )
 from codex_dictation_utils import command_key
 
+from .core import OUTPUTS
 from .dictionary import correct
 
 LIFETIME = 180
 MAX_INPUT = 16384
 PREFIX = re.compile(r"^(?:보이스\s*패드|voice\s*pad)[,.:!，]?\s+", re.IGNORECASE)
+
+
+def describe(info, pending):
+    """Report the running bridge, not just an extension registration."""
+    keys = info["keys"]
+    state = {
+        "idle": "대기 중",
+        "starting": "마이크 준비 중",
+        "recording": "듣는 중",
+        "finishing": "인식 중",
+    }.get(info["state"], "상태 확인 중")
+    lines = [
+        f"받아쓰기 · {state} · {OUTPUTS[info['output']]}",
+        "전역 단축키 · " + keys.get("toggle", "꺼짐"),
+    ]
+    if info["terminal"]:
+        if info["output"] == "auto":
+            lines.append("터미널 한 줄 붙여넣기 준비됨 · Enter는 직접 누르세요.")
+        else:
+            lines.append(
+                "터미널 연결됨 · 자동 입력은 설정에서 ‘커서에 바로 입력’을 선택하세요."
+            )
+    elif info["panel"]:
+        lines.append("GNOME 패널 연결됨 · 터미널 입력 꺼짐")
+    elif pending:
+        lines.append(
+            "터미널 연결 대기 중 · 상단에 마이크가 안 보이면 작업을 저장하고 다시 로그인하세요."
+        )
+    else:
+        lines.append("GNOME 패널 꺼짐 · 터미널 입력 꺼짐")
+    if keys and not (info["terminal"] and info["output"] == "auto"):
+        lines.append(
+            f"터미널에서 직접 넣으려면 {keys['copy']}로 복사한 뒤 Ctrl + Shift + V를 누르세요."
+        )
+    if info["held"]:
+        lines.append("마지막 문장이 메모리에 있어요.")
+    return "\n".join(lines)
 
 
 def safe_line(text):

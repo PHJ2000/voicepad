@@ -30,6 +30,7 @@ ACTIONS = (
     "insert",
     "forget",
     "status",
+    "info",
     "stop",
     "ready",
     "bridge",
@@ -158,7 +159,7 @@ class QuickApp(Gio.Application):
         name = args[0]
         if name == "stop":
             self.quit()
-        elif name == "status":
+        elif name in ("status", "info"):
             q = self.quick
             prefs = Preferences.load()
             info = {
@@ -170,7 +171,14 @@ class QuickApp(Gio.Application):
                 "held": bool(q.memory.read()),
                 "message": q.note,
             }
-            command.print_literal(json.dumps(info, ensure_ascii=False) + "\n")
+            if name == "info":
+                from .quick_output import describe
+                from .quick_panel import enabled
+
+                text = describe(info, not self.bridge and enabled())
+            else:
+                text = json.dumps(info, ensure_ascii=False)
+            command.print_literal(text + "\n")
             if not command.get_is_remote():
                 self.quit()
         elif name == "bridge":
@@ -273,6 +281,8 @@ def run(args):
                 quick_keys.disable()
             finally:
                 pause()
+            if code == 0:
+                print("창 없는 받아쓰기와 이 버전의 전역 단축키를 껐어요.")
             return code
         elif name in ("panel", "remove-panel"):
             from .quick_panel import configure

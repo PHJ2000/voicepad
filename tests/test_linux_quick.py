@@ -146,6 +146,43 @@ class ProfileTests(unittest.TestCase):
                 self.assertEqual(Preferences.load(), Preferences())
 
 
+class ReadinessTests(unittest.TestCase):
+    def report(self, pending=False, **overrides):
+        from voicepad_linux.quick_output import describe
+
+        info = dict(
+            panel=False,
+            terminal=False,
+            output="auto",
+            keys={"toggle": "Alt + M", "copy": "Alt + Shift + M"},
+            state="idle",
+            held=False,
+            message="보관 내용은 표시하지 않음",
+        )
+        return describe({**info, **overrides}, pending)
+
+    def test_status_never_implies_registration_means_a_live_bridge(self):
+        self.assertIn("패널 꺼짐", self.report())
+        message = self.report(True)
+        self.assertEqual(len(message.splitlines()), 4)
+        self.assertIn("연결 대기", message)
+        self.assertIn("Alt + Shift + M", message)
+        self.assertNotIn("준비됨", message)
+        self.assertNotIn("보관 내용", message)
+        self.assertNotIn("복사한 뒤", self.report(keys={}))
+        self.assertIn("터미널 입력 꺼짐", self.report(panel=True))
+
+    def test_connected_copy_mode_still_requires_a_manual_paste(self):
+        for mode in ("copy", "hold"):
+            msg = self.report(panel=True, terminal=True, output=mode, held=True)
+            self.assertIn("설정에서", msg)
+            self.assertNotIn("준비됨", msg)
+            self.assertIn("마지막 문장", msg)
+        msg = self.report(panel=True, terminal=True)
+        self.assertIn("준비됨", msg)
+        self.assertIn("Enter", msg)
+
+
 class KeyboardTests(unittest.TestCase):
     def test_held_keys_do_not_paste_twice_or_stop_the_mic(self):
         from voicepad_linux.quick_output import KeyGuard

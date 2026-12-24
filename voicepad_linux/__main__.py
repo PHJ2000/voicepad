@@ -55,7 +55,7 @@ def main():
             "voicepad [--preview | --beta] [--quick ACTION | --toggle | --cancel | --studio | --doctor | --transcribe-file FILE ...]"
         )
         print(
-            "--quick setup | on | terminal-on | off | status | toggle | cancel | copy | insert | forget | stop | panel | remove-panel"
+            "--quick setup | on | terminal-on | off | info | status | toggle | cancel | copy | insert | forget | stop | panel | remove-panel"
         )
         return 0
     if args[:1] == ["--quick"]:

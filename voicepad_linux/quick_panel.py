@@ -137,6 +137,4 @@ def configure(enable):
         Gio.Settings.sync()
     if not enabled():
         raise RuntimeError("GNOME 확장 프로그램 설정을 확인해 주세요.")
-    return (
-        "패널을 켰어요. 위쪽에 마이크 메뉴가 안 보이면 로그아웃 후 다시 로그인하세요."
-    )
+    return "패널 연결을 요청했어요. 마이크 메뉴가 안 보이면 작업을 저장하고 다시 로그인하세요."
